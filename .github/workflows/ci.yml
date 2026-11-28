@@ -74,6 +74,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node .github/scripts/check-commit-messages.mjs "$BASE_SHA" "$HEAD_SHA"
 
+  portfolio-evidence:
+    name: 作品集页面 · 实验数字
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 对照已提交的实验报告
+        run: node --test .github/scripts/portfolio-evidence.test.mjs
+
   conversation-browser:
     name: 会话恢复 · 真实浏览器
     runs-on: ubuntu-latest
