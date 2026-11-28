@@ -133,3 +133,8 @@ test("作品集页面的实验数字与已提交报告一致", () => {
   assert.equal(html.includes("evals/agent-v3/snapshots"), false);
   assert.equal(html.includes("ACCEPTANCE_DIGEST"), false);
 });
+
+test("Pages workflow 在站点未开启时会启用 GitHub Pages", () => {
+  const workflow = read(".github/workflows/pages.yml");
+  assert.match(workflow, /enablement:\s*true/);
+});
