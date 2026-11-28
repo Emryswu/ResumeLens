@@ -37,6 +37,9 @@ jobs:
         run: node --test .github/scripts/portfolio-evidence.test.mjs
 
       - uses: actions/configure-pages@v5
+        with:
+          # 仓库尚未开启 Pages 时，用 workflow 令牌启用并指定由 Actions 构建。
+          enablement: true
 
       - uses: actions/upload-pages-artifact@v3
         with:
