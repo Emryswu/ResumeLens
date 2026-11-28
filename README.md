@@ -24,6 +24,25 @@
 
 本地开发者预览：使用自己的 ChatGPT 订阅额度进行开发集 Agent 评测，见 [本地授权与评测说明](tools/chatgpt-plan/README.md)。原有 Web API Key 模式不变。
 
+## 工程亮点与验证入口
+
+| 模块 | 实现与可核对的证据 |
+| --- | --- |
+| RAG | 本地 ONNX + Lucene 向量召回，raw 阈值门控、关键词重排与 chunk 引用校验；[阈值扫描](experiments/threshold-sweep/RESULTS.md) · [消融](experiments/rag-ablation/RESULTS.md) |
+| Agent | 手写 tool calling、服务端会话、SSE 工具过程、写操作确认与浏览器任务；[Agent 设计](#ai-助手tool-calling-agent) · [评测协议](evals/agent-v3/PROTOCOL.md) |
+| 浏览器采集 | Chrome MV3 手动抓取与授权后的岗位搜索 / 核实；[扩展目录](browser-extension/) |
+| 工程与交付 | JWT、MySQL 持久化、异步分析、指标抓取鉴权；[快速启动](#快速启动) · [CI workflow](.github/workflows/ci.yml) |
+
+**实验结果速览（历史记录，未重新运行）**
+
+| 实验 | 数据范围 | 观察 |
+| --- | --- | --- |
+| [阈值扫描](experiments/threshold-sweep/RESULTS.md) | dev，18 组配对、198 次检索 | 0.70 / 0.72 / 0.75 块 F1 均为 0.957，0.72 为校准值 |
+| [全文 vs RAG](experiments/rag-ablation/RESULTS.md) | 同一 dev 集 | 块 F1 0.468 → 0.957；按零证据短路规则预计触发生成 18 → 6 次 |
+| [独立 holdout v1](experiments/holdout/RESULTS.md) | 36 组配对，已见 / 新领域各 18 组 | RAG 块 F1 分别 1.000 / 0.706，门控准确率分别 1.000 / 0.944 |
+
+上述指标衡量证据筛选，不能作为端到端匹配准确率或录用概率；生成请求数是按规则计算的预计值，并非实际计费。小样本、单人标注及词面派生金标均限制结论的外推，holdout 不用于调参；新评测按各自协议另行记录。模型配置不因本次文档整理而改变。
+
 ## 界面预览
 
 ### 新版工作台与报告
