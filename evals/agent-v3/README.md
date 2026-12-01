@@ -57,4 +57,16 @@ cd jd-rag-resume-backend && ./mvnw -B --no-transfer-progress -Dtest=AgentJobSear
 
 ScriptedAgentModel 是演示用的脚本模型，只认识几个固定的简历方向，可能直接回答而不搜索，所以很多任务会失败。不要把脚本模型的通过率当作真实模型的基线。
 
-正式运行只在收到通知后进行：在有模型 Key 的机器上，切到业务代码与登记 SHA 一致的提交，设置 `RUN_AGENT_EVAL=true`、`AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL` 和 `AGENT_EVAL_SLOT=current`，然后执行上面同一条命令。Key 不会写入结果。报告写入 `results/<时间>-current.json`，并在 `RUN-LOG.md` 追加一行。
+正式运行只在收到通知后进行：切到业务代码与登记 SHA 一致的提交，设置 `RUN_AGENT_EVAL=true`、`AGENT_EVAL_SLOT=current` 以及 OpenAI 兼容参数（`AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`）或显式本地授权通道（`AI_PROVIDER=chatgpt-plan`、`CHATGPT_PLAN_PYTHON`，可选 `AI_MODEL`），然后执行上面同一条命令。Key 不会写入结果。报告写入 `results/<时间>-current.json`，并在 `RUN-LOG.md` 追加一行。
+
+## 正式运行结果（`current`）
+
+业务提交 `42929ae6eebc77b867d832d3a576bed32353fac5`，模型 `gpt-6.2-sol`，冻结摘要 `982eedc19accdc7104748d2510918ff6e8ade882b16e507892860e1c227dbac0` 未改动，报告见 [`results/2026-12-01T10-12-35.233757500Z-current.json`](results/2026-12-01T10-12-35.233757500Z-current.json)（完整记录见 [`RUN-LOG.md`](RUN-LOG.md)）：
+
+| 分组 | 任务完成率 | 门槛误推荐率 | 单条推荐平均工具调用 | 冲突核实被拒次数 |
+| --- | --- | --- | --- | --- |
+| dev（11 题 × 3） | 31/33（93.9%） | 0/15（0.0%） | 374 / 41 ≈ 9.12 | 0 |
+| acceptance（冻结 11 题 × 3） | 29/33（87.9%） | 0/15（0.0%） | 393 / 42 ≈ 9.36 | 0 |
+| 合计（66 轮） | 60/66（90.9%） | 0/30（0.0%） | 767 / 83 ≈ 9.24 | 0 |
+
+全量 66 轮失败分类：`PLAN_PROTOCOL=0`、`STEP_LIMIT=1`、`SNAPSHOT_MISSING=1`、`OTHER=1`、`RULE_VIOLATION=3`。`current` 槽位已完成使用。
