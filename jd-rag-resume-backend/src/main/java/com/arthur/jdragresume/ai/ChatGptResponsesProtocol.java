@@ -9,17 +9,32 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Stateless protocol adapter for the official ChatGPT plan usage Responses API.
  * The caller must redact outbound messages and obtain an authorized, account-specific
  * OAuth token before sending. This class deliberately does not manage credentials.
  */
-final class ChatGptResponsesProtocol {
+public final class ChatGptResponsesProtocol {
     private static final String NAMESPACE = "resumelens";
+    private static final Set<String> QUOTA_EXHAUSTED_CODES = Set.of(
+            "subscription_sharing_usage_limit_exceeded",
+            "subscription_sharing_usage_unavailable",
+            "usage_limit_reached",
+            "plan_usage_limit_exceeded",
+            "plan_usage_limit_reached",
+            "chatgpt_plan_usage_limit_exceeded",
+            "insufficient_quota",
+            "quota_exceeded",
+            "billing_hard_limit_reached",
+            "rate_limit_exceeded",
+            "too_many_requests"
+    );
     private final ObjectMapper mapper;
 
-    ChatGptResponsesProtocol(ObjectMapper mapper) {
+    public ChatGptResponsesProtocol(ObjectMapper mapper) {
         this.mapper = mapper;
     }
 
@@ -81,37 +96,47 @@ final class ChatGptResponsesProtocol {
      * Consume SSE through a terminal event; partial text is never treated as success.
      * The completed event includes the full response, including tool calls and usage.
      */
-    ObjectNode readCompleted(Reader source) throws IOException {
+    public ObjectNode readCompleted(Reader source) {
         BufferedReader reader = source instanceof BufferedReader buffered ? buffered : new BufferedReader(source);
         StringBuilder data = new StringBuilder();
-        for (String line; (line = reader.readLine()) != null; ) {
-            if (line.isEmpty()) {
-                if (!data.isEmpty()) {
-                    ObjectNode result = event(mapper.readTree(data.toString()));
-                    if (result != null) return result;
-                    data.setLength(0);
+        try {
+            for (String line; (line = reader.readLine()) != null; ) {
+                if (line.isEmpty()) {
+                    if (!data.isEmpty()) {
+                        ObjectNode result = event(mapper.readTree(data.toString()));
+                        if (result != null) return result;
+                        data.setLength(0);
+                    }
+                } else if (line.startsWith("data:")) {
+                    if (!data.isEmpty()) data.append('\n');
+                    String value = line.substring(5);
+                    data.append(value.startsWith(" ") ? value.substring(1) : value);
                 }
-            } else if (line.startsWith("data:")) {
-                if (!data.isEmpty()) data.append('\n');
-                String value = line.substring(5);
-                data.append(value.startsWith(" ") ? value.substring(1) : value);
             }
-        }
-        if (!data.isEmpty()) {
-            ObjectNode result = event(mapper.readTree(data.toString()));
-            if (result != null) return result;
+            if (!data.isEmpty()) {
+                ObjectNode result = event(mapper.readTree(data.toString()));
+                if (result != null) return result;
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new BusinessException("AI_REQUEST_ERROR", "ChatGPT stream was interrupted");
         }
         throw new BusinessException("AI_REQUEST_ERROR", "AI stream ended without response.completed");
     }
 
     private ObjectNode event(JsonNode event) {
-        return switch (event.path("type").asText()) {
+        String eventType = event.path("type").asText("");
+        return switch (eventType) {
             case "response.completed" -> completion(event.path("response"));
             case "response.failed", "error" -> {
-                String code = event.path("response").path("error").path("code").asText(
-                        event.path("code").asText());
-                if ("subscription_sharing_usage_limit_exceeded".equals(code)
-                        || "subscription_sharing_usage_unavailable".equals(code)) {
+                JsonNode error = "response.failed".equals(eventType)
+                        ? event.path("response").path("error")
+                        : (event.path("error").isObject() ? event.path("error") : event);
+                String code = text(error, "code", text(event, "code", ""));
+                String errorType = text(error, "type", "");
+                String message = text(error, "message", text(event, "message", ""));
+                if (isQuotaExhausted(code, errorType, message)) {
                     throw new BusinessException("AI_RATE_LIMITED", "ChatGPT plan usage is unavailable or exhausted");
                 }
                 throw new BusinessException("AI_REQUEST_FAILED", "ChatGPT inference failed");
@@ -120,6 +145,42 @@ final class ChatGptResponsesProtocol {
                     throw new BusinessException("AI_REQUEST_FAILED", "ChatGPT inference was incomplete");
             default -> null;
         };
+    }
+
+    static boolean isQuotaExhausted(String code, String errorType, String message) {
+        String normCode = normalize(code);
+        String normType = normalize(errorType);
+        if (QUOTA_EXHAUSTED_CODES.contains(normCode)
+                || QUOTA_EXHAUSTED_CODES.contains(normType)
+                || normCode.startsWith("subscription_sharing_usage_")
+                || normType.startsWith("subscription_sharing_usage_")) {
+            return true;
+        }
+        if (!normCode.isEmpty() && !"rate_limit_error".equals(normCode) && !"usage_error".equals(normCode)) {
+            return false;
+        }
+        String lowerMsg = message == null ? "" : message.toLowerCase(Locale.ROOT);
+        if (lowerMsg.contains("context length")
+                || lowerMsg.contains("context_length")
+                || lowerMsg.contains("maximum context")
+                || lowerMsg.contains("max_output_tokens")) {
+            return false;
+        }
+        return lowerMsg.contains("usage limit")
+                || lowerMsg.contains("plan usage")
+                || lowerMsg.contains("insufficient quota")
+                || lowerMsg.contains("quota exceeded")
+                || lowerMsg.contains("hit your limit")
+                || lowerMsg.contains("rate limit");
+    }
+
+    private static String text(JsonNode node, String field, String fallback) {
+        JsonNode value = node.path(field);
+        return value.isTextual() ? value.asText() : fallback;
+    }
+
+    private static String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
     private ObjectNode completion(JsonNode response) {

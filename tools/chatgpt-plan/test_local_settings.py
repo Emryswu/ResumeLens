@@ -48,14 +48,14 @@ class LocalSettingsTests(unittest.TestCase):
             conn.request(method, path, body=urlencode(fields) if fields is not None else None,
                          headers=headers)
             response = conn.getresponse()
-            return response.status, response.read().decode("utf-8"), response.getheader("Cache-Control")
+            return response.status, response.read().decode("utf-8"), response.headers
         finally:
             conn.close()
 
     def test_settings_escapes_identity_and_never_returns_tokens(self):
-        status, body, cache = self.request("GET")
+        status, body, headers = self.request("GET")
         self.assertEqual(200, status)
-        self.assertEqual("no-store", cache)
+        self.assertEqual("no-store", headers["Cache-Control"])
         self.assertIn("&lt;script&gt;bad&lt;/script&gt;", body)
         self.assertNotIn("secret-access", body)
         self.assertNotIn("secret-refresh", body)
@@ -63,7 +63,8 @@ class LocalSettingsTests(unittest.TestCase):
         self.assertIn('模型与思考档位菜单', body)
 
     def test_login_requires_same_origin_and_csrf(self):
-        _, body, _ = self.request("GET")
+        _, body, headers = self.request("GET")
+        self.assertEqual("same-origin", headers["Referrer-Policy"])
         csrf = re.search(r'name="csrf" value="([^"]+)"', body).group(1)
         self.assertEqual(403, self.request("POST", "/login", {"csrf": csrf}, "https://example.org")[0])
         self.assertEqual(403, self.request("POST", "/login", {"csrf": "wrong"}, self.origin)[0])

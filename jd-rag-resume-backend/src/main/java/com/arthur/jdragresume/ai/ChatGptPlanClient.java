@@ -49,7 +49,7 @@ final class ChatGptPlanClient {
             // The existing Agent contract expects a complete reply, not individual deltas.
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw providerException(response.statusCode());
+                throw providerException(response.statusCode(), response.body());
             }
             return protocol.readCompleted(new StringReader(response.body()));
         } catch (BusinessException ex) {
@@ -65,14 +65,35 @@ final class ChatGptPlanClient {
         }
     }
 
-    private static BusinessException providerException(int statusCode) {
+    private BusinessException providerException(int statusCode, String body) {
         return switch (statusCode) {
-            case 401, 403 -> new BusinessException("AI_AUTH_FAILED", "ChatGPT authorization was rejected");
+            case 401, 403 -> isBodyQuotaExhausted(body)
+                    ? new BusinessException("AI_RATE_LIMITED", "ChatGPT plan usage limit was reached")
+                    : new BusinessException("AI_AUTH_FAILED", "ChatGPT authorization was rejected");
+            case 402 -> new BusinessException("AI_BALANCE_INSUFFICIENT", "ChatGPT plan quota was exhausted");
             case 408, 504 -> new BusinessException("AI_TIMEOUT", "ChatGPT service timed out");
             case 429 -> new BusinessException("AI_RATE_LIMITED", "ChatGPT plan usage limit was reached");
             default -> statusCode >= 500
                     ? new BusinessException("AI_SERVICE_UNAVAILABLE", "ChatGPT service is temporarily unavailable")
-                    : new BusinessException("AI_REQUEST_FAILED", "ChatGPT service rejected the request with status " + statusCode);
+                    : isBodyQuotaExhausted(body)
+                            ? new BusinessException("AI_RATE_LIMITED", "ChatGPT plan usage limit was reached")
+                            : new BusinessException("AI_REQUEST_FAILED", "ChatGPT service rejected the request with status " + statusCode);
         };
+    }
+
+    private boolean isBodyQuotaExhausted(String body) {
+        if (body == null || body.isBlank()) return false;
+        try {
+            JsonNode root = mapper.readTree(body);
+            JsonNode error = root.path("error").isObject() ? root.path("error") : root;
+            String code = error.path("code").isTextual() ? error.path("code").asText() : "";
+            String type = error.path("type").isTextual() ? error.path("type").asText() : "";
+            String message = error.path("message").isTextual()
+                    ? error.path("message").asText()
+                    : (root.path("detail").isTextual() ? root.path("detail").asText() : "");
+            return ChatGptResponsesProtocol.isQuotaExhausted(code, type, message);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 }
