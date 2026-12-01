@@ -21,6 +21,12 @@ final class AgentTurnPromptBuilder {
             "verify_boss_job",
             "check_job_preferences"
     );
+    private static final Set<String> CANDIDATE_EVAL_TOOLS = Set.of(
+            JobSearchWorkflow.VERIFY_TOOL,
+            "get_job",
+            "check_job_preferences",
+            SubmitRecommendationsTool.TOOL
+    );
 
     private final AgentToolRegistry registry;
     private final ObjectMapper objectMapper;
@@ -63,13 +69,44 @@ final class AgentTurnPromptBuilder {
         }
 
         boolean relevanceReplan = isRelevanceReplanAllowed(transcript, planned, workflow);
+        int remainingToolSteps = Math.max(0,
+                properties.getMaxPlanningSteps() - TurnUsage.of(transcript, objectMapper).toolSteps());
+        boolean deferSubmitForExpired = workflow != null
+                && !workflow.pendingExpiredVerify().isEmpty()
+                && workflow.canVerifyMore()
+                && remainingToolSteps > 2;
+        boolean candidateEvalPhase = !repairingRecommendations
+                && workflow != null
+                && workflow.haltReason() == null
+                && !workflow.reachedTarget()
+                && inCandidateEvaluationPhase(planned, workflow);
+        boolean allowsEarlyCompletion = workflow != null
+                && (workflow.haltReason() != null || inCandidateEvaluationPhase(planned, workflow));
         if (repairingRecommendations) {
             tools.addAll(toolsMatching(REPAIR_TOOLS));
             instruction.append("\n上次提交中通过的岗位已保留，只需重提 rejected 中的岗位。")
                     .append("引用被拒时先按提示调用 get_resume 重读原文；也可读 JD、核实并检查条件。")
                     .append("已执行的提交最多修正一次，引用校验的未执行拒绝不消耗提交次数。");
+            if (workflow != null && !workflow.pendingExpiredVerify().isEmpty() && workflow.canVerifyMore()) {
+                instruction.append("\n注意：本轮粗排中仍有未重新核实的过期岗位（jobId=")
+                        .append(workflow.pendingExpiredVerify())
+                        .append("），如要纳入推荐或确认排除，可先调用 verify_boss_job 重新核实。");
+            }
+        } else if (workflow != null && workflow.haltReason() != null && planned.plan() != null) {
+            if (!workflow.verifiedIds().isEmpty()) {
+                tools.addAll(toolsMatching(Set.of(SubmitRecommendationsTool.TOOL)));
+            }
+            instruction.append("\n已触发停止条件，不再继续执行剩余搜索、核实或重规划。")
+                    .append("请直接根据已有结果向用户说明原因并收尾（若有已核实 FULL 且符合条件的岗位可先调用 submit_recommendations）。");
+        } else if (candidateEvalPhase) {
+            appendCandidateEvaluationGuidance(instruction, tools, planned, workflow,
+                    relevanceReplan, deferSubmitForExpired);
         } else {
             appendPlannedStepGuidance(instruction, tools, planned, jobSearch, relevanceReplan);
+            if (planned.plan() == null && deferSubmitForExpired) {
+                tools.removeIf(tool -> SubmitRecommendationsTool.TOOL.equals(tool.name()));
+                appendExpiredVerifyReminder(instruction, workflow.pendingExpiredVerify());
+            }
         }
 
         if (workflow != null && !repairingRecommendations && workflow.reachedTarget()) {
@@ -77,7 +114,60 @@ final class AgentTurnPromptBuilder {
             tools.addAll(toolsMatching(Set.of(SubmitRecommendationsTool.TOOL)));
             instruction.append("\n本轮合格候选目标已达到，停止更多浏览器采集和核实，现在提交已检查岗位。");
         }
-        return new StepContext(instruction.toString(), tools, jobSearch, relevanceReplan);
+        return new StepContext(instruction.toString(), tools, jobSearch, relevanceReplan,
+                candidateEvalPhase, allowsEarlyCompletion);
+    }
+
+    private void appendCandidateEvaluationGuidance(
+            StringBuilder instruction,
+            List<AgentModel.ToolDefinition> tools,
+            PlanProgress planned,
+            JobSearchWorkflow.Snapshot workflow,
+            boolean relevanceReplan,
+            boolean deferSubmitForExpired
+    ) {
+        Set<String> allowed = new java.util.LinkedHashSet<>();
+        if (workflow.canVerifyMore()) {
+            allowed.add(JobSearchWorkflow.VERIFY_TOOL);
+        }
+        allowed.add("get_job");
+        allowed.add("check_job_preferences");
+        if (!deferSubmitForExpired) {
+            allowed.add(SubmitRecommendationsTool.TOOL);
+        }
+        tools.addAll(toolsMatching(allowed));
+        if (planned.cursor() < planned.plan().steps().size()) {
+            AgentPlan.Step current = planned.plan().steps().get(planned.cursor());
+            instruction.append("\n当前计划步骤 ").append(planned.cursor() + 1).append("：")
+                    .append(objectMapper.valueToTree(current).toString());
+        }
+        if (relevanceReplan) {
+            tools.add(AgentPlan.definition(objectMapper));
+            instruction.append("\n当前排序结果若全部不对口，可以调用 submit_plan 重规划剩余搜索；若对口则进入核实。");
+        }
+        if (deferSubmitForExpired) {
+            appendExpiredVerifyReminder(instruction, workflow.pendingExpiredVerify());
+        } else {
+            instruction.append("\n当前处于候选核实与推荐阶段：可灵活调用 verify_boss_job 核实排名靠前且无硬冲突的候选，")
+                    .append("并用 get_job（已含 evidence 与 structuredRequirements，条件明显不符时无需再调 check_job_preferences）")
+                    .append("或 check_job_preferences 核对条件。若已核实岗位不符合硬门槛或数量不足，请继续调用 verify_boss_job 核实下一个候选；")
+                    .append("确认有合格岗位后调用 submit_recommendations 正式提交；若全部候选均不符合且无其他可核实岗位，请直接说明原因结束。");
+        }
+    }
+
+    private static void appendExpiredVerifyReminder(StringBuilder instruction, List<Long> expiredPending) {
+        instruction.append("\n当前仍有高相关过期岗位尚未重新核实（jobId=").append(expiredPending)
+                .append("，jdStatus=EXPIRED）。请直接调用 verify_boss_job 逐一重新核实最新完整 JD（无需先调用 get_job 读旧快照，以防旧版信息误导或浪费步数），全部核实完成后再调用 submit_recommendations。");
+    }
+
+    static boolean inCandidateEvaluationPhase(PlanProgress planned, JobSearchWorkflow.Snapshot workflow) {
+        if (workflow == null || planned.plan() == null || planned.needsReplan()) {
+            return false;
+        }
+        if (planned.cursor() >= planned.plan().steps().size()) {
+            return true;
+        }
+        return CANDIDATE_EVAL_TOOLS.contains(planned.plan().steps().get(planned.cursor()).tool());
     }
 
     private void appendPlannedStepGuidance(
@@ -140,9 +230,14 @@ final class AgentTurnPromptBuilder {
         if (cursor >= plan.steps().size()) {
             return "本次调用均未执行。计划步骤已全部完成：请根据已有结果回答，求职场景要推荐岗位时调用 submit_recommendations";
         }
+        AgentPlan.Step current = plan.steps().get(cursor);
+        boolean consecutiveSameTool = cursor + 1 < plan.steps().size()
+                && plan.steps().get(cursor + 1).tool().equals(current.tool());
         return "本次调用均未执行。当前应执行计划第 " + (cursor + 1) + " 步："
-                + objectMapper.valueToTree(plan.steps().get(cursor)).toString()
-                + "。可以单独调用这一步，也可以按计划顺序一次调用接下来连续的几步";
+                + objectMapper.valueToTree(current).toString()
+                + (consecutiveSameTool
+                        ? "。当前步骤只开放该工具，可以单独调用这一步，或按计划顺序一次调用接下来连续的同一工具步骤"
+                        : "。当前步骤只开放该工具，请先单独调用这一步，不要提前合并调用后续不同工具的步骤");
     }
 
     private boolean isRelevanceReplanAllowed(
@@ -171,7 +266,19 @@ final class AgentTurnPromptBuilder {
             String instruction,
             List<AgentModel.ToolDefinition> tools,
             boolean jobSearch,
-            boolean relevanceReplan
+            boolean relevanceReplan,
+            boolean candidateEvaluationPhase,
+            boolean allowsEarlyCompletion
     ) {
+        StepContext(String instruction, List<AgentModel.ToolDefinition> tools,
+                    boolean jobSearch, boolean relevanceReplan) {
+            this(instruction, tools, jobSearch, relevanceReplan, false, false);
+        }
+
+        boolean allowsCandidateTool(String toolName) {
+            return candidateEvaluationPhase
+                    && !AgentPlan.TOOL.equals(toolName)
+                    && tools.stream().anyMatch(tool -> tool.name().equals(toolName));
+        }
     }
 }

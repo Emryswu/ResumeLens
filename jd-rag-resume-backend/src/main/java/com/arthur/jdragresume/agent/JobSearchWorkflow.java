@@ -102,6 +102,9 @@ final class JobSearchWorkflow {
         Set<Long> jobIds = new LinkedHashSet<>();
         Integer dailyPagesLeft = null;
         int pagesRead = 0;
+        List<Long> latestSuggestedVerify = new ArrayList<>();
+        List<Long> latestExpiredCandidates = new ArrayList<>();
+        boolean hasRanked = false;
         for (int i = start; i < transcript.size(); i++) {
             AgentMessage message = transcript.get(i);
             if (message.hasToolCalls()) {
@@ -136,6 +139,23 @@ final class JobSearchWorkflow {
             }
             if (!AgentMessage.TOOL.equals(message.role())) continue;
             JsonNode result = parse(mapper, message.content());
+            if (result.path("ok").asBoolean(false) && "rank_jobs_for_resume".equals(result.path("tool").asText())) {
+                hasRanked = true;
+                latestSuggestedVerify.clear();
+                latestExpiredCandidates.clear();
+                JsonNode rankData = result.path("untrusted_data");
+                for (JsonNode id : rankData.path("suggestedVerify")) {
+                    if (id.canConvertToLong()) latestSuggestedVerify.add(id.asLong());
+                }
+                for (JsonNode match : rankData.path("matches")) {
+                    if (match.path("jobId").canConvertToLong()
+                            && "EXPIRED".equals(match.path("jdStatus").asText())
+                            && !match.hasNonNull("hardConflict")
+                            && match.path("similarity").asDouble(0.0) >= 0.5) {
+                        latestExpiredCandidates.add(match.path("jobId").asLong());
+                    }
+                }
+            }
             if (pendingBossCalls.remove(message.toolCallId())) {
                 String blocked = JobSearchStopPolicy.haltReason(result);
                 if (blocked != null && haltReason == null) haltReason = blocked;
@@ -205,7 +225,8 @@ final class JobSearchWorkflow {
         });
         return new Snapshot(List.copyOf(attempts), requestedPages, pagesRead, jobIds.size(), dailyPagesLeft,
                 List.copyOf(new LinkedHashSet<>(attempted.values())), List.copyOf(verified), internship,
-                haltReason, Set.copyOf(qualified), Set.copyOf(unknown));
+                haltReason, Set.copyOf(qualified), Set.copyOf(unknown),
+                List.copyOf(latestSuggestedVerify), List.copyOf(latestExpiredCandidates), hasRanked);
     }
 
     /**
@@ -312,11 +333,23 @@ final class JobSearchWorkflow {
         if (progress.reachedTarget()) {
             info.append("合格推荐候选已达到本次目标，现在提前收尾，不再调用采集或核实工具。");
         } else if (progress.haltReason() != null) {
-            info.append(progress.haltReason()).append("。仍可根据已保存结果说明情况，但不得再次采集或核实。");
+            info.append(progress.haltReason()).append("。仍可根据已保存结果说明情况，但不得再次采集或核实；直接说明原因收尾。");
         } else if (canContinue) {
             info.append("仍可在预算内决定是否补搜，每次优先 maxPages=1。");
         } else {
             info.append("本次采集预算已用完，停止采集，按现有结果回答。");
+        }
+        if (progress.haltReason() == null && !progress.reachedTarget()) {
+            List<Long> expiredPending = progress.pendingExpiredVerify();
+            if (!expiredPending.isEmpty()) {
+                info.append(" 注意：粗排候选中以下对口岗位完整 JD 核实已过期（jdStatus=EXPIRED）：jobId=")
+                        .append(expiredPending)
+                        .append("。旧库内容可能已过期或变更门槛，不得直接凭旧 JD 推荐或排除；即使用户不需再去 BOSS 搜索，也须逐一调用 verify_boss_job 重新核实最新完整 JD。");
+            } else if (!progress.verifiedIds().isEmpty() && !progress.pendingSuggestedVerify().isEmpty()) {
+                info.append(" 当前仍有未核实且无已知硬冲突的排名靠前候选：jobId=")
+                        .append(progress.pendingSuggestedVerify())
+                        .append("。若已核实岗位不符合条件或数量不足，请继续调用 verify_boss_job 核实下一个候选。");
+            }
         }
         info.append(" 最终说明覆盖的方向、实际候选数量、未核实要求、预算或平台限制。")
                 .append("合格候选不足时也如实说明，不得凑数或称已核实合格。");
@@ -371,7 +404,36 @@ final class JobSearchWorkflow {
     private record Check(boolean qualified, boolean unknown) { }
     record Snapshot(List<Attempt> attempts, int requestedPages, int pagesRead, int uniqueJobs,
                     Integer dailyPagesLeft, List<Long> attemptedIds, List<Long> verifiedIds, boolean internship,
-                    String haltReason, Set<Long> qualifiedIds, Set<Long> unknownIds) {
+                    String haltReason, Set<Long> qualifiedIds, Set<Long> unknownIds,
+                    List<Long> suggestedVerifyIds, List<Long> expiredCandidateIds, boolean hasRanked) {
+        Snapshot(List<Attempt> attempts, int requestedPages, int pagesRead, int uniqueJobs,
+                 Integer dailyPagesLeft, List<Long> attemptedIds, List<Long> verifiedIds, boolean internship,
+                 String haltReason, Set<Long> qualifiedIds, Set<Long> unknownIds) {
+            this(attempts, requestedPages, pagesRead, uniqueJobs, dailyPagesLeft, attemptedIds, verifiedIds,
+                    internship, haltReason, qualifiedIds, unknownIds, List.of(), List.of(), false);
+        }
+
         boolean reachedTarget() { return qualifiedIds.size() >= TARGET_QUALIFIED_CANDIDATES; }
+
+        boolean canVerifyMore() {
+            return haltReason == null
+                    && !reachedTarget()
+                    && attemptedIds.size() < MAX_VERIFICATIONS
+                    && (dailyPagesLeft == null || dailyPagesLeft > 0);
+        }
+
+        List<Long> pendingExpiredVerify() {
+            if (!canVerifyMore()) return List.of();
+            return expiredCandidateIds.stream()
+                    .filter(id -> !attemptedIds.contains(id) && !verifiedIds.contains(id))
+                    .toList();
+        }
+
+        List<Long> pendingSuggestedVerify() {
+            if (!canVerifyMore()) return List.of();
+            return suggestedVerifyIds.stream()
+                    .filter(id -> !attemptedIds.contains(id) && !verifiedIds.contains(id))
+                    .toList();
+        }
     }
 }
