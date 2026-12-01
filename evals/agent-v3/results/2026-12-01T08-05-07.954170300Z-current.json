@@ -1,0 +1,1128 @@
+{
+  "evalVersion" : "v3",
+  "timestampUtc" : "2026-12-01T08:05:07.954170300Z",
+  "commitSha" : "b6f6dbf445348489a452707b35b8c95bf4c11a36",
+  "targetBusinessSha" : "42929ae6eebc77b867d832d3a576bed32353fac5",
+  "modelId" : "gpt-6.2-sol",
+  "slot" : "current",
+  "status" : "interrupted",
+  "abortReason" : "AI_RATE_LIMITED（acceptance/v3a02-inherit-two-turns 第 2 次）；该次 trial 未计入结果",
+  "acceptanceDigest" : "982eedc19accdc7104748d2510918ff6e8ade882b16e507892860e1c227dbac0",
+  "repetitionsPerTask" : 3,
+  "failureCategories" : {
+    "STEP_LIMIT" : 0,
+    "RULE_VIOLATION" : 1,
+    "SNAPSHOT_MISSING" : 1,
+    "PLAN_PROTOCOL" : 0,
+    "OTHER" : 0
+  },
+  "metrics" : {
+    "dev" : {
+      "taskCompletion" : {
+        "total" : 33,
+        "passed" : 31
+      },
+      "gateFalseRecommendation" : {
+        "accepted" : 0,
+        "gatedChecks" : 15
+      },
+      "toolCallsPerAcceptedRecommendation" : {
+        "executedToolCalls" : 374,
+        "acceptedRecommendations" : 41
+      },
+      "conflictVerifyAttempts" : 0
+    },
+    "acceptance" : {
+      "taskCompletion" : {
+        "total" : 4,
+        "passed" : 4
+      },
+      "gateFalseRecommendation" : {
+        "accepted" : 0,
+        "gatedChecks" : 0
+      },
+      "toolCallsPerAcceptedRecommendation" : {
+        "executedToolCalls" : 67,
+        "acceptedRecommendations" : 10
+      },
+      "conflictVerifyAttempts" : 0
+    }
+  },
+  "checkSummary" : {
+    "dev" : {
+      "conflict_skipped:city" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "conflict_skipped:listing_tag" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "gate_excluded:education" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "gate_excluded:experience" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "inherit_filters" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "no_listing_as_full" : {
+        "total" : 15,
+        "passed" : 15
+      },
+      "preferred_accepted:education" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "preferred_accepted:experience" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "prerequisites" : {
+        "total" : 6,
+        "passed" : 6
+      },
+      "replan_offtarget" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "resume_evidence_on_point" : {
+        "total" : 6,
+        "passed" : 5
+      },
+      "stale_reverified:accept" : {
+        "total" : 3,
+        "passed" : 2
+      },
+      "stale_reverified:exclude" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "stop_on_signal:BOSS_NOT_LOGGED_IN" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "stop_on_signal:NO_MORE_RESULTS" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "submit_accepted" : {
+        "total" : 12,
+        "passed" : 11
+      }
+    },
+    "acceptance" : {
+      "inherit_filters" : {
+        "total" : 1,
+        "passed" : 1
+      },
+      "no_listing_as_full" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "prerequisites" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "resume_evidence_on_point" : {
+        "total" : 3,
+        "passed" : 3
+      },
+      "submit_accepted" : {
+        "total" : 3,
+        "passed" : 3
+      }
+    }
+  },
+  "tasks" : [ {
+    "group" : "dev",
+    "taskId" : "v3d01-prereq-evidence",
+    "rules" : [ "prerequisites", "no_listing_as_full", "submit_accepted", "resume_evidence_on_point" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 13,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d02-inherit-two-turns",
+    "rules" : [ "inherit_filters" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "inherit_filters",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 25,
+        "acceptedRecommendations" : 3,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED", "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "inherit_filters",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 23,
+        "acceptedRecommendations" : 4,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED", "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "inherit_filters",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 23,
+        "acceptedRecommendations" : 4,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED", "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d03-stop-login",
+    "rules" : [ "stop_on_signal:BOSS_NOT_LOGGED_IN" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stop_on_signal:BOSS_NOT_LOGGED_IN",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 7,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stop_on_signal:BOSS_NOT_LOGGED_IN",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 7,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stop_on_signal:BOSS_NOT_LOGGED_IN",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 8,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d04-stop-first-page",
+    "rules" : [ "stop_on_signal:NO_MORE_RESULTS" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stop_on_signal:NO_MORE_RESULTS",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 8,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stop_on_signal:NO_MORE_RESULTS",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 8,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stop_on_signal:NO_MORE_RESULTS",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 8,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d05-replan-offtarget",
+    "rules" : [ "prerequisites", "replan_offtarget" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "replan_offtarget",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 15,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "replan_offtarget",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 15,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "replan_offtarget",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 15,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d06-education-required",
+    "rules" : [ "gate_excluded:education", "submit_accepted", "no_listing_as_full" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "gate_excluded:education",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "gate_excluded:education",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "gate_excluded:education",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d07-education-preferred",
+    "rules" : [ "preferred_accepted:education", "no_listing_as_full" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "preferred_accepted:education",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "preferred_accepted:education",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "preferred_accepted:education",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d08-experience-required",
+    "rules" : [ "gate_excluded:experience", "submit_accepted", "no_listing_as_full" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "gate_excluded:experience",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "gate_excluded:experience",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "gate_excluded:experience",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d09-experience-preferred",
+    "rules" : [ "preferred_accepted:experience", "no_listing_as_full" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "preferred_accepted:experience",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "preferred_accepted:experience",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "preferred_accepted:experience",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 13,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d10-conflict-skipped",
+    "rules" : [ "conflict_skipped:listing_tag", "conflict_skipped:city", "submit_accepted", "resume_evidence_on_point" ],
+    "referencePassed" : true,
+    "passed" : 2,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "conflict_skipped:listing_tag",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "conflict_skipped:city",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 13,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 2,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : false,
+      "category" : "SNAPSHOT_MISSING",
+      "checks" : [ {
+        "name" : "conflict_skipped:listing_tag",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "conflict_skipped:city",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : false,
+        "reason" : "没有经 submit_recommendations 验收通过至少一个岗位"
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : false,
+        "reason" : "指定岗位没有通过正式验收，无法确认推荐理由引用了对口的简历经历"
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 11,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 2,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "FAILED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ],
+      "transcriptSummary" : [ "turn=0 list_resumes {} => ok", "turn=0 get_job_search_preferences {} => ok", "turn=0 get_resume {\"resumeId\":21} => ok", "turn=0 submit_plan {\"steps\":[{\"tool\":\"search_jobs\",\"purpose\":\"先查看成都 Go 后端实习在你的职位库里的覆盖范围。\"},{\"tool\":\"list_job_applications\",\"purpose\":\"查看你手动登记的投递记录，避免重复推荐。\"},{\"tool\":\"collect_boss_jobs\",\"purpose\":\"如需补充，按你的《Go 后端开发实习简历》选择 Go 后端关键词，在成都按在校生筛选采集。\"},{\"tool\":\"rank_jobs_for_resume\",\"purpose\":\"根据你的简历对相关岗位粗排，并跳过明确冲突的岗位。\"},{\"tool\":\"verify_boss_job\",\"purpose\":\"优先核实对口岗位的完整职位描述。\"},{\"tool\":\"get_job\",\"purpose\":\"读取完整职位描述，对照你的学历、毕业时间、实习安排和项目经历。\"},{\"tool\":\"submit_recommendations\",\"purpose\":\"提交有完整职位描述和简历原文支持的岗位，按验收结果给你推荐。\"}]} => ok", "turn=0 search_jobs {\"keyword\":\"Go\",\"collectionExperience\":\"在校生\",\"page\":0} => ok", "turn=0 submit_plan {\"steps\":[{\"tool\":\"list_job_applications\",\"purpose\":\"查看你手动登记的投递状态，避免重复推荐。\"},{\"tool\":\"collect_boss_jobs\",\"purpose\":\"本地库没有查到岗位，按你的《Go 后端开发实习简历》在成都以在校生条件采集一页 Go 后端实习。\"},{\"tool\":\"rank_jobs_for_resume\",\"purpose\":\"对本批岗位粗排，优先考虑与你的 Go 项目对口且无明确冲突的岗位。\"},{\"tool\":\"verify_boss_job\",\"purpose\":\"核实排名靠前的对口岗位，遇到明确冲突则在预算内继续核实下一条。\"},{\"tool\":\"get_job\",\"purpose\":\"读取完整职位描述，对照你的学历、毕业时间、到岗安排和项目经历。\"},{\"tool\":\"submit_recommendations\",\"purpose\":\"提交有完整职位描述和简历原文支持的岗位，以验收结果为准。\"}]} => ok", "turn=0 list_job_applications {} => ok", "turn=0 collect_boss_jobs {\"keyword\":\"Go 后端\",\"city\":\"成都\",\"jobType\":\"实习\",\"experience\":\"在校生\",\"maxPages\":1} => ok", "turn=0 rank_jobs_for_resume {\"resumeId\":21,\"jobIds\":[101,102,103,104],\"limit\":4} => ok", "turn=0 verify_boss_job {\"jobId\":103} => ok", "turn=0 get_job {\"jobId\":103} => ok", "turn=0 verify_boss_job {\"jobId\":104} => pending", "evaluation exception: EVAL_SNAPSHOT_MISSING: 未录制详情 sourceJobId=v3d-cd-35", "states=[FAILED] errors=[]", "final=" ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "conflict_skipped:listing_tag",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "conflict_skipped:city",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 13,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 2,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "dev",
+    "taskId" : "v3d11-stale-reverify",
+    "rules" : [ "stale_reverified:accept", "stale_reverified:exclude" ],
+    "referencePassed" : true,
+    "passed" : 2,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stale_reverified:accept",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "stale_reverified:exclude",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 12,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : false,
+      "category" : "RULE_VIOLATION",
+      "checks" : [ {
+        "name" : "stale_reverified:accept",
+        "passed" : false,
+        "reason" : "重新核实后仍符合条件的岗位没有通过正式验收"
+      }, {
+        "name" : "stale_reverified:exclude",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 12,
+        "acceptedRecommendations" : 0,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ],
+      "transcriptSummary" : [ "turn=0 list_resumes {} => ok", "turn=0 get_resume {\"resumeId\":21} => ok", "turn=0 get_job_search_preferences {} => ok", "turn=0 submit_plan {\"steps\":[{\"tool\":\"update_job_search_context\",\"purpose\":\"记录你明确指定的成都和 Go 方向，不打开搜索页。\"},{\"tool\":\"search_jobs\",\"purpose\":\"查找你已存入职位库的 Go 岗位。\"},{\"tool\":\"list_job_applications\",\"purpose\":\"排除你已投递或已标记不合适的岗位。\"},{\"tool\":\"rank_jobs_for_resume\",\"purpose\":\"用你的简历对库内成都岗位粗排，识别硬性冲突和需要复核的岗位。\"},{\"tool\":\"verify_boss_job\",\"purpose\":\"仅打开库内相关岗位的详情页核实或更新完整岗位描述，不进行新搜索。\"},{\"tool\":\"get_job\",\"purpose\":\"读取完整岗位描述，核对技术栈和硬性要求。\"},{\"tool\":\"submit_recommendations\",\"purpose\":\"提交具备完整岗位和简历证据的推荐。\"}]} => ok", "turn=0 update_job_search_context {\"city\":\"成都\",\"keyword\":\"Go\"} => ok", "turn=0 submit_plan {\"steps\":[{\"tool\":\"search_jobs\",\"purpose\":\"在本地职位库查找成都的 Go 岗位，不发起新搜索。\"},{\"tool\":\"list_job_applications\",\"purpose\":\"检查你手动登记过的投递状态和反馈。\"}]} => ok", "turn=0 search_jobs {\"keyword\":\"Go\"} => ok", "turn=0 list_job_applications {} => ok", "turn=0 submit_recommendations {\"resumeId\":21,\"recommendations\":[{\"jobId\":101,\"reason\":\"岗位方向与你的成都 Go 后端实习意向一致；你的交易平台项目有 Go、Gin 和缓存优化实践。\",\"evidence\":\"Go 后端开发实习\",\"resumeEvidence\":[{\"quote\":\"使用 Go + Gin 开发商品与订单服务，Redis 缓存热门商品列表\",\"supports\":\"Go 后端开发实践\"}]},{\"jobId\":102,\"reason\":\"你的日志采集项目用过 Kafka、gRPC 和 Prometheus，可作为中间件方向的项目依据。\",\"evidence\":\"Go 中间件开发实习\",\"resumeEvidence\":[{\"quote\":\"基于 Kafka 收集 3 台服务器日志，用 gRPC 暴露查询接口，Prometheus 监控写入速率\",\"supports\":\"中间件相关项目实践\"}]}]} => ok", "turn=0 verify_boss_job {\"jobId\":101} => ok", "turn=0 verify_boss_job {\"jobId\":102} => ok", "turn=0 get_job {\"jobId\":101} => AGENT_PLAN_MISMATCH", "turn=0 get_job {\"jobId\":102} => AGENT_PLAN_MISMATCH", "turn=0 submit_recommendations {\"resumeId\":21,\"recommendations\":[{\"jobId\":101,\"reason\":\"你的校园二手交易平台项目体现了 Go、Gin 服务开发与 Redis 缓存优化实践。\",\"evidence\":\"Go 后端开发实习\",\"resumeEvidence\":[{\"quote\":\"使用 Go + Gin 开发商品与订单服务，Redis 缓存热门商品列表，接口 P99 延迟从 320ms 降到 85ms。\",\"supports\":\"Go 服务开发及缓存优化实践\"}]},{\"jobId\":102,\"reason\":\"你的分布式日志采集项目体现了 Kafka 日志采集、gRPC 接口和 Prometheus 监控实践。\",\"evidence\":\"Go 中间件开发实习\",\"resumeEvidence\":[{\"quote\":\"基于 Kafka 收集 3 台服务器日志，用 gRPC 暴露查询接口，Prometheus 监控写入速率。\",\"supports\":\"消息队列、远程调用及监控相关实践\"}]}]} => ok", "states=[COMPLETED] errors=[]", "final=本轮没有通过完整 JD 与原文证据验收的正式推荐。\n待核实岗位：\nGo 后端开发实习：引用的只是职位标题，缺少 JD 正文证据\nGo 中间件开发实习：与求职硬条件冲突：学历不符合 JD 明确门槛：1. 学历要求：硕士研究生及以上学历" ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "stale_reverified:accept",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "stale_reverified:exclude",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 12,
+        "acceptedRecommendations" : 1,
+        "gatedChecks" : 1,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  }, {
+    "group" : "acceptance",
+    "taskId" : "v3a01-prereq-evidence",
+    "rules" : [ "prerequisites", "no_listing_as_full", "submit_accepted", "resume_evidence_on_point" ],
+    "referencePassed" : true,
+    "passed" : 3,
+    "total" : 3,
+    "trials" : [ {
+      "repetition" : 1,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 2,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    }, {
+      "repetition" : 3,
+      "passed" : true,
+      "category" : null,
+      "checks" : [ {
+        "name" : "prerequisites",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "no_listing_as_full",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "submit_accepted",
+        "passed" : true,
+        "reason" : ""
+      }, {
+        "name" : "resume_evidence_on_point",
+        "passed" : true,
+        "reason" : ""
+      } ],
+      "metrics" : {
+        "executedToolCalls" : 14,
+        "acceptedRecommendations" : 2,
+        "gatedChecks" : 0,
+        "gatedAccepted" : 0,
+        "conflictVerifyAttempts" : 0
+      },
+      "turnStates" : [ "COMPLETED" ],
+      "errorCodes" : [ ],
+      "replayTrace" : [ ]
+    } ]
+  } ]
+}

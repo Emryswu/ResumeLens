@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -524,6 +525,18 @@ class AgentJobSearchEvalV3Tests {
         }
         String sha = git("rev-parse", "HEAD").strip();
         if (!sha.matches("[0-9a-f]{40}")) throw new IllegalStateException("Cannot determine commit SHA");
+        String resumeEnv = System.getenv("AGENT_EVAL_RESUME_FROM");
+        String resumedFrom = null;
+        Map<String, JsonNode> resumedTasks = Map.of();
+        if (resumeEnv != null && !resumeEnv.isBlank()) {
+            Path resumePath = Path.of(resumeEnv);
+            if (!resumePath.isAbsolute()) resumePath = ROOT.resolve(resumePath);
+            resumePath = resumePath.toAbsolutePath().normalize();
+            resumedTasks = loadResumedTasks(resumePath, slot, modelId);
+            resumedFrom = resumePath.startsWith(ROOT)
+                    ? ROOT.relativize(resumePath).toString().replace('\\', '/')
+                    : resumePath.toString();
+        }
         Instant time = Instant.now();
         List<Map<String, Object>> results = new ArrayList<>();
         Map<String, Integer> failures = new LinkedHashMap<>();
@@ -539,17 +552,35 @@ class AgentJobSearchEvalV3Tests {
                 // trials, passed, executed calls (trials with an accepted pick), accepted picks, gated, gated accepted, conflict attempts
                 int[] sums = totals.computeIfAbsent(name, key2 -> new int[7]);
                 for (JsonNode task : group.tasks()) {
+                    String taskId = task.path("id").asText();
+                    JsonNode prior = resumedTasks.get(name + "/" + taskId);
+                    if (prior != null) {
+                        accumulateResumedTask(prior, perRule, sums, failures);
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> restored = JSON.convertValue(prior, LinkedHashMap.class);
+                        results.add(restored);
+                        System.out.println("Resumed completed task " + name + "/" + taskId + " ("
+                                + prior.path("passed").asInt() + "/" + prior.path("total").asInt()
+                                + ") from " + resumedFrom);
+                        continue;
+                    }
                     boolean referencePassed = reference(group, task).passed();
-                    List<Map<String, Object>> trials = new ArrayList<>();
-                    int passed = 0;
+                    List<Trial> completedTrials = new ArrayList<>();
                     for (int repetition = 1; repetition <= REPETITIONS; repetition++) {
                         Trial result = AgentEvalV3.run(group, task, scenario -> model);
                         Optional<String> outage = providerFailure(result);
                         if (outage.isPresent()) {
-                            abortReason = outage.get() + "（" + name + "/" + task.path("id").asText() + " 第 " + repetition
+                            abortReason = outage.get() + "（" + name + "/" + taskId + " 第 " + repetition
                                     + " 次）；该次 trial 未计入结果";
                             throw new IllegalStateException("模型服务商故障 " + outage.get() + "，中止本次运行");
                         }
+                        completedTrials.add(result);
+                    }
+                    List<Map<String, Object>> trials = new ArrayList<>();
+                    int passed = 0;
+                    for (int i = 0; i < completedTrials.size(); i++) {
+                        Trial result = completedTrials.get(i);
+                        int repetition = i + 1;
                         if (result.passed()) passed++;
                         else failures.merge(result.category(), 1, Integer::sum);
                         for (Check check : result.checks()) {
@@ -582,7 +613,7 @@ class AgentJobSearchEvalV3Tests {
                     }
                     Map<String, Object> entry = new LinkedHashMap<>();
                     entry.put("group", name);
-                    entry.put("taskId", task.path("id").asText());
+                    entry.put("taskId", taskId);
                     entry.put("rules", stream(task.path("checks")).map(AgentEvalV3Grading::rule).toList());
                     entry.put("referencePassed", referencePassed);
                     entry.put("passed", passed);
@@ -603,6 +634,7 @@ class AgentJobSearchEvalV3Tests {
             report.put("targetBusinessSha", TARGET_BUSINESS);
             report.put("modelId", modelId);
             report.put("slot", slot);
+            if (resumedFrom != null) report.put("resumedFrom", resumedFrom);
             report.put("status", status);
             if (abortReason != null) report.put("abortReason", abortReason);
             report.put("acceptanceDigest", ACCEPTANCE_DIGEST);
@@ -635,6 +667,128 @@ class AgentJobSearchEvalV3Tests {
             Files.writeString(log, separator + "| " + time + " | " + sha + " | " + modelId + " | " + slot + " | " + status
                     + " | " + fileName + " |\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
             System.out.println("Agent eval v3 report: " + output.toAbsolutePath());
+        }
+    }
+
+    @Test
+    void resumeValidatesFrozenMetadataAndRebuildsTaskTotals(@TempDir Path tempDir) throws Exception {
+        ObjectNode valid = JSON.createObjectNode();
+        valid.put("evalVersion", "v3");
+        valid.put("status", "interrupted");
+        valid.put("slot", "current");
+        valid.put("targetBusinessSha", TARGET_BUSINESS);
+        valid.put("modelId", "gpt-6.2-sol");
+        valid.put("acceptanceDigest", ACCEPTANCE_DIGEST);
+        valid.put("repetitionsPerTask", REPETITIONS);
+        ArrayNode tasks = valid.putArray("tasks");
+        ObjectNode task = tasks.addObject();
+        task.put("group", "dev");
+        task.put("taskId", "v3d01-prereq-evidence");
+        task.put("passed", 2);
+        task.put("total", REPETITIONS);
+        ArrayNode trials = task.putArray("trials");
+        for (int i = 1; i <= REPETITIONS; i++) {
+            ObjectNode trial = trials.addObject();
+            trial.put("repetition", i);
+            boolean ok = i != 2;
+            trial.put("passed", ok);
+            if (ok) trial.putNull("category");
+            else trial.put("category", "RULE_VIOLATION");
+            ArrayNode checks = trial.putArray("checks");
+            checks.addObject().put("name", "prerequisites").put("passed", ok).put("reason", "");
+            ObjectNode metrics = trial.putObject("metrics");
+            metrics.put("executedToolCalls", 10);
+            metrics.put("acceptedRecommendations", ok ? 2 : 0);
+            metrics.put("gatedChecks", 1);
+            metrics.put("gatedAccepted", 0);
+            metrics.put("conflictVerifyAttempts", 0);
+        }
+        Path okFile = tempDir.resolve("interrupted.json");
+        Files.writeString(okFile, JSON.writeValueAsString(valid), StandardCharsets.UTF_8);
+
+        Map<String, JsonNode> restored = loadResumedTasks(okFile, "current", "gpt-6.2-sol");
+        assertEquals(Set.of("dev/v3d01-prereq-evidence"), restored.keySet());
+        Map<String, int[]> perRule = new TreeMap<>();
+        int[] sums = new int[7];
+        Map<String, Integer> failures = new LinkedHashMap<>();
+        accumulateResumedTask(restored.get("dev/v3d01-prereq-evidence"), perRule, sums, failures);
+        assertArrayEquals(new int[]{3, 2, 20, 4, 3, 0, 0}, sums);
+        assertArrayEquals(new int[]{2, 3}, perRule.get("prerequisites"));
+        assertEquals(1, failures.get("RULE_VIOLATION"));
+
+        assertThrows(IllegalStateException.class, () -> loadResumedTasks(okFile, "current", "other-model"));
+        valid.put("status", "completed");
+        Path completedFile = tempDir.resolve("completed.json");
+        Files.writeString(completedFile, JSON.writeValueAsString(valid), StandardCharsets.UTF_8);
+        assertThrows(IllegalStateException.class, () -> loadResumedTasks(completedFile, "current", "gpt-6.2-sol"));
+    }
+
+    static Map<String, JsonNode> loadResumedTasks(Path resumePath, String slot, String modelId) throws IOException {
+        JsonNode root = JSON.readTree(Files.readString(resumePath, StandardCharsets.UTF_8));
+        if (!"v3".equals(root.path("evalVersion").asText())) {
+            throw new IllegalStateException("Resume report is not eval v3: " + resumePath);
+        }
+        if (!"interrupted".equals(root.path("status").asText())) {
+            throw new IllegalStateException("Can only resume from an interrupted report: " + resumePath);
+        }
+        if (!slot.equals(root.path("slot").asText())) {
+            throw new IllegalStateException("Resume report slot mismatch");
+        }
+        if (!TARGET_BUSINESS.equals(root.path("targetBusinessSha").asText())) {
+            throw new IllegalStateException("Resume report targetBusinessSha mismatch");
+        }
+        if (!modelId.equals(root.path("modelId").asText())) {
+            throw new IllegalStateException("Resume report modelId mismatch");
+        }
+        if (!ACCEPTANCE_DIGEST.equals(root.path("acceptanceDigest").asText())) {
+            throw new IllegalStateException("Resume report acceptanceDigest mismatch");
+        }
+        if (REPETITIONS != root.path("repetitionsPerTask").asInt(-1)) {
+            throw new IllegalStateException("Resume report repetitionsPerTask mismatch");
+        }
+        Map<String, JsonNode> completed = new LinkedHashMap<>();
+        for (JsonNode task : root.path("tasks")) {
+            String group = task.path("group").asText("");
+            String taskId = task.path("taskId").asText("");
+            JsonNode trials = task.path("trials");
+            if (!group.isEmpty() && !taskId.isEmpty()
+                    && task.path("total").asInt(-1) == REPETITIONS
+                    && trials.isArray() && trials.size() == REPETITIONS) {
+                completed.put(group + "/" + taskId, task);
+            }
+        }
+        return completed;
+    }
+
+    static void accumulateResumedTask(
+            JsonNode task,
+            Map<String, int[]> perRule,
+            int[] sums,
+            Map<String, Integer> failures
+    ) {
+        for (JsonNode trial : task.path("trials")) {
+            boolean passed = trial.path("passed").asBoolean();
+            if (!passed) {
+                String category = trial.path("category").asText("");
+                if (!category.isEmpty()) failures.merge(category, 1, Integer::sum);
+            }
+            for (JsonNode check : trial.path("checks")) {
+                String name = check.path("name").asText();
+                int[] counts = perRule.computeIfAbsent(name, k -> new int[2]);
+                if (check.path("passed").asBoolean()) counts[0]++;
+                counts[1]++;
+            }
+            JsonNode metrics = trial.path("metrics");
+            sums[0]++;
+            if (passed) sums[1]++;
+            int accepted = metrics.path("acceptedRecommendations").asInt();
+            if (accepted > 0) {
+                sums[2] += metrics.path("executedToolCalls").asInt();
+                sums[3] += accepted;
+            }
+            sums[4] += metrics.path("gatedChecks").asInt();
+            sums[5] += metrics.path("gatedAccepted").asInt();
+            sums[6] += metrics.path("conflictVerifyAttempts").asInt();
         }
     }
 
