@@ -15,18 +15,23 @@ import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
 import com.arthur.jdragresume.agent.tool.VerifyBossJobTool;
 import com.arthur.jdragresume.ai.AiClient;
 import com.arthur.jdragresume.ai.AiProperties;
+import com.arthur.jdragresume.ai.ReasoningEffort;
+import com.arthur.jdragresume.exception.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static com.arthur.jdragresume.agent.AgentEvalV3.JSON;
@@ -39,8 +44,12 @@ import static org.mockito.Mockito.mock;
  * through {@link #realModelRunsOnlyWhenExplicitlyRequested} with RUN_AGENT_EVAL=true (see evals/agent-v3/PROTOCOL.md).
  */
 class AgentJobSearchEvalV3Tests {
-    /** Business code under test for the single pre-registered slot: main when v3 was written (after #123). */
-    static final String TARGET_BUSINESS = "31413632511d1805205e51d011dfe0e582122da9";
+    /**
+     * Business code under test for the single pre-registered slot.
+     * Originally pre-registered at 31413632511d1805205e51d011dfe0e582122da9 (never run);
+     * updated before the first formal run to 42929ae6eebc77b867d832d3a576bed32353fac5 (see RUN-LOG.md).
+     */
+    static final String TARGET_BUSINESS = "42929ae6eebc77b867d832d3a576bed32353fac5";
     /** Frozen acceptance inputs. Changing any acceptance task or snapshot changes this value; see PROTOCOL.md. */
     static final String ACCEPTANCE_DIGEST = "982eedc19accdc7104748d2510918ff6e8ade882b16e507892860e1c227dbac0";
     static final List<String> SLOTS = List.of("current");
@@ -485,20 +494,50 @@ class AgentJobSearchEvalV3Tests {
     void realModelRunsOnlyWhenExplicitlyRequested() throws Exception {
         Assumptions.assumeTrue("true".equals(System.getenv("RUN_AGENT_EVAL")),
                 "Only offline scripted checks run in CI; the real model is never called");
-        String key = require("AI_API_KEY");
-        String endpoint = require("AI_BASE_URL");
-        String modelId = require("AI_MODEL");
         String slot = require("AGENT_EVAL_SLOT");
         requireRunnable(slot, Files.readString(ROOT.resolve("RUN-LOG.md")));
         assertEquals(ACCEPTANCE_DIGEST, AgentEvalV3.acceptanceDigest(), "acceptance 输入与冻结版本不一致，拒绝正式运行");
         requireTargetBusinessCode();
-        AiProperties ai = new AiProperties();
-        ai.setApiKey(key);
-        ai.setBaseUrl(endpoint);
-        ai.setModel(modelId);
-        var model = new OpenAiCompatibleAgentModel(new AiClient(ai, JSON));
+        String provider = System.getenv("AI_PROVIDER");
+        boolean chatGptPlan = "chatgpt-plan".equalsIgnoreCase(provider);
+        String modelId;
+        AgentModel model;
+        if (chatGptPlan) {
+            String python = require("CHATGPT_PLAN_PYTHON");
+            Path helper = Path.of("..", "tools", "chatgpt-plan", "chatgpt_plan.py").toAbsolutePath().normalize();
+            String override = System.getenv("AI_MODEL");
+            modelId = override == null || override.isBlank()
+                    ? chatgptPlanHelperOutput(python, helper, "selected-model") : override;
+            AiProperties ai = new AiProperties();
+            ai.setModel(modelId);
+            var client = AiClient.forLocalChatGpt(ai, JSON, () -> chatgptPlanHelperOutput(python, helper, "token"));
+            var delegate = new OpenAiCompatibleAgentModel(client);
+            model = (system, transcript, tools, timeout) -> {
+                sleepQuietly(1_500L);
+                return delegate.next(system, transcript, tools, timeout, ReasoningEffort.DEFAULT);
+            };
+        } else {
+            String key = require("AI_API_KEY");
+            String endpoint = require("AI_BASE_URL");
+            modelId = require("AI_MODEL");
+            AiProperties ai = new AiProperties();
+            ai.setApiKey(key);
+            ai.setBaseUrl(endpoint);
+            ai.setModel(modelId);
+            model = new OpenAiCompatibleAgentModel(new AiClient(ai, JSON));
+        }
         String sha = git("rev-parse", "HEAD").strip();
         if (!sha.matches("[0-9a-f]{40}")) throw new IllegalStateException("Cannot determine commit SHA");
+        String resumeEnv = System.getenv("AGENT_EVAL_RESUME_FROM");
+        String resumedFrom = null;
+        Map<String, JsonNode> resumedTasks = Map.of();
+        if (resumeEnv != null && !resumeEnv.isBlank()) {
+            Path resumePath = Path.of(resumeEnv);
+            if (!resumePath.isAbsolute()) resumePath = ROOT.resolve(resumePath);
+            resumePath = resumePath.toAbsolutePath().normalize();
+            resumedTasks = loadResumedTasks(resumePath, slot, modelId);
+            resumedFrom = reportResumeSource(resumePath);
+        }
         Instant time = Instant.now();
         List<Map<String, Object>> results = new ArrayList<>();
         Map<String, Integer> failures = new LinkedHashMap<>();
@@ -514,17 +553,51 @@ class AgentJobSearchEvalV3Tests {
                 // trials, passed, executed calls (trials with an accepted pick), accepted picks, gated, gated accepted, conflict attempts
                 int[] sums = totals.computeIfAbsent(name, key2 -> new int[7]);
                 for (JsonNode task : group.tasks()) {
+                    String taskId = task.path("id").asText();
+                    JsonNode prior = resumedTasks.get(name + "/" + taskId);
+                    if (prior != null) {
+                        accumulateResumedTask(prior, perRule, sums, failures);
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> restored = JSON.convertValue(prior, LinkedHashMap.class);
+                        results.add(restored);
+                        System.out.println("Resumed completed task " + name + "/" + taskId + " ("
+                                + prior.path("passed").asInt() + "/" + prior.path("total").asInt()
+                                + ") from " + resumedFrom);
+                        continue;
+                    }
                     boolean referencePassed = reference(group, task).passed();
-                    List<Map<String, Object>> trials = new ArrayList<>();
-                    int passed = 0;
+                    List<Trial> completedTrials = new ArrayList<>();
+                    long[] rateLimitBackoffsMs = chatGptPlan ? new long[]{60_000L, 180_000L, 360_000L} : new long[0];
                     for (int repetition = 1; repetition <= REPETITIONS; repetition++) {
-                        Trial result = AgentEvalV3.run(group, task, scenario -> model);
-                        Optional<String> outage = providerFailure(result);
+                        Trial result = null;
+                        Optional<String> outage = Optional.empty();
+                        for (int attempt = 0; attempt <= rateLimitBackoffsMs.length; attempt++) {
+                            result = AgentEvalV3.run(group, task, scenario -> model);
+                            outage = providerFailure(result);
+                            if (outage.isPresent() && "AI_RATE_LIMITED".equals(outage.get())
+                                    && attempt < rateLimitBackoffsMs.length) {
+                                long waitMs = rateLimitBackoffsMs[attempt];
+                                System.out.println("Rate limited on " + name + "/" + taskId + " repetition " + repetition
+                                        + "; cooling down " + (waitMs / 1000) + "s before clean retry ("
+                                        + (attempt + 1) + "/" + rateLimitBackoffsMs.length + ")");
+                                sleepQuietly(waitMs);
+                                continue;
+                            }
+                            break;
+                        }
                         if (outage.isPresent()) {
-                            abortReason = outage.get() + "（" + name + "/" + task.path("id").asText() + " 第 " + repetition
+                            abortReason = outage.get() + "（" + name + "/" + taskId + " 第 " + repetition
                                     + " 次）；该次 trial 未计入结果";
                             throw new IllegalStateException("模型服务商故障 " + outage.get() + "，中止本次运行");
                         }
+                        completedTrials.add(result);
+                        if (chatGptPlan) sleepQuietly(5_000L);
+                    }
+                    List<Map<String, Object>> trials = new ArrayList<>();
+                    int passed = 0;
+                    for (int i = 0; i < completedTrials.size(); i++) {
+                        Trial result = completedTrials.get(i);
+                        int repetition = i + 1;
                         if (result.passed()) passed++;
                         else failures.merge(result.category(), 1, Integer::sum);
                         for (Check check : result.checks()) {
@@ -557,7 +630,7 @@ class AgentJobSearchEvalV3Tests {
                     }
                     Map<String, Object> entry = new LinkedHashMap<>();
                     entry.put("group", name);
-                    entry.put("taskId", task.path("id").asText());
+                    entry.put("taskId", taskId);
                     entry.put("rules", stream(task.path("checks")).map(AgentEvalV3Grading::rule).toList());
                     entry.put("referencePassed", referencePassed);
                     entry.put("passed", passed);
@@ -578,6 +651,7 @@ class AgentJobSearchEvalV3Tests {
             report.put("targetBusinessSha", TARGET_BUSINESS);
             report.put("modelId", modelId);
             report.put("slot", slot);
+            if (resumedFrom != null) report.put("resumedFrom", resumedFrom);
             report.put("status", status);
             if (abortReason != null) report.put("abortReason", abortReason);
             report.put("acceptanceDigest", ACCEPTANCE_DIGEST);
@@ -610,6 +684,143 @@ class AgentJobSearchEvalV3Tests {
             Files.writeString(log, separator + "| " + time + " | " + sha + " | " + modelId + " | " + slot + " | " + status
                     + " | " + fileName + " |\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
             System.out.println("Agent eval v3 report: " + output.toAbsolutePath());
+        }
+    }
+
+    @Test
+    void resumeValidatesFrozenMetadataAndRebuildsTaskTotals(@TempDir Path tempDir) throws Exception {
+        ObjectNode valid = JSON.createObjectNode();
+        valid.put("evalVersion", "v3");
+        valid.put("status", "interrupted");
+        valid.put("slot", "current");
+        valid.put("targetBusinessSha", TARGET_BUSINESS);
+        valid.put("modelId", "gpt-6.2-sol");
+        valid.put("acceptanceDigest", ACCEPTANCE_DIGEST);
+        valid.put("repetitionsPerTask", REPETITIONS);
+        ArrayNode tasks = valid.putArray("tasks");
+        ObjectNode task = tasks.addObject();
+        task.put("group", "dev");
+        task.put("taskId", "v3d01-prereq-evidence");
+        task.put("passed", 2);
+        task.put("total", REPETITIONS);
+        ArrayNode trials = task.putArray("trials");
+        for (int i = 1; i <= REPETITIONS; i++) {
+            ObjectNode trial = trials.addObject();
+            trial.put("repetition", i);
+            boolean ok = i != 2;
+            trial.put("passed", ok);
+            if (ok) trial.putNull("category");
+            else trial.put("category", "RULE_VIOLATION");
+            ArrayNode checks = trial.putArray("checks");
+            checks.addObject().put("name", "prerequisites").put("passed", ok).put("reason", "");
+            ObjectNode metrics = trial.putObject("metrics");
+            metrics.put("executedToolCalls", 10);
+            metrics.put("acceptedRecommendations", ok ? 2 : 0);
+            metrics.put("gatedChecks", 1);
+            metrics.put("gatedAccepted", 0);
+            metrics.put("conflictVerifyAttempts", 0);
+        }
+        Path okFile = tempDir.resolve("interrupted.json");
+        Files.writeString(okFile, JSON.writeValueAsString(valid), StandardCharsets.UTF_8);
+
+        Map<String, JsonNode> restored = loadResumedTasks(okFile, "current", "gpt-6.2-sol");
+        assertEquals(Set.of("dev/v3d01-prereq-evidence"), restored.keySet());
+        Map<String, int[]> perRule = new TreeMap<>();
+        int[] sums = new int[7];
+        Map<String, Integer> failures = new LinkedHashMap<>();
+        accumulateResumedTask(restored.get("dev/v3d01-prereq-evidence"), perRule, sums, failures);
+        assertArrayEquals(new int[]{3, 2, 20, 4, 3, 0, 0}, sums);
+        assertArrayEquals(new int[]{2, 3}, perRule.get("prerequisites"));
+        assertEquals(1, failures.get("RULE_VIOLATION"));
+
+        assertThrows(IllegalStateException.class, () -> loadResumedTasks(okFile, "current", "other-model"));
+        valid.put("status", "completed");
+        Path completedFile = tempDir.resolve("completed.json");
+        Files.writeString(completedFile, JSON.writeValueAsString(valid), StandardCharsets.UTF_8);
+        assertThrows(IllegalStateException.class, () -> loadResumedTasks(completedFile, "current", "gpt-6.2-sol"));
+    }
+
+    static String reportResumeSource(Path resumePath) {
+        Path root = ROOT.toAbsolutePath().normalize();
+        Path absolute = resumePath.toAbsolutePath().normalize();
+        return absolute.startsWith(root)
+                ? root.relativize(absolute).toString().replace('\\', '/')
+                : "external/" + absolute.getFileName();
+    }
+
+    @Test
+    void resumeSourceDoesNotExposeMachinePaths(@TempDir Path tempDir) {
+        assertEquals("results/report.json",
+                reportResumeSource(ROOT.resolve("results/report.json").toAbsolutePath()));
+        assertEquals("external/report.json", reportResumeSource(tempDir.resolve("report.json")));
+    }
+
+    static Map<String, JsonNode> loadResumedTasks(Path resumePath, String slot, String modelId) throws IOException {
+        JsonNode root = JSON.readTree(Files.readString(resumePath, StandardCharsets.UTF_8));
+        if (!"v3".equals(root.path("evalVersion").asText())) {
+            throw new IllegalStateException("Resume report is not eval v3: " + resumePath);
+        }
+        if (!"interrupted".equals(root.path("status").asText())) {
+            throw new IllegalStateException("Can only resume from an interrupted report: " + resumePath);
+        }
+        if (!slot.equals(root.path("slot").asText())) {
+            throw new IllegalStateException("Resume report slot mismatch");
+        }
+        if (!TARGET_BUSINESS.equals(root.path("targetBusinessSha").asText())) {
+            throw new IllegalStateException("Resume report targetBusinessSha mismatch");
+        }
+        if (!modelId.equals(root.path("modelId").asText())) {
+            throw new IllegalStateException("Resume report modelId mismatch");
+        }
+        if (!ACCEPTANCE_DIGEST.equals(root.path("acceptanceDigest").asText())) {
+            throw new IllegalStateException("Resume report acceptanceDigest mismatch");
+        }
+        if (REPETITIONS != root.path("repetitionsPerTask").asInt(-1)) {
+            throw new IllegalStateException("Resume report repetitionsPerTask mismatch");
+        }
+        Map<String, JsonNode> completed = new LinkedHashMap<>();
+        for (JsonNode task : root.path("tasks")) {
+            String group = task.path("group").asText("");
+            String taskId = task.path("taskId").asText("");
+            JsonNode trials = task.path("trials");
+            if (!group.isEmpty() && !taskId.isEmpty()
+                    && task.path("total").asInt(-1) == REPETITIONS
+                    && trials.isArray() && trials.size() == REPETITIONS) {
+                completed.put(group + "/" + taskId, task);
+            }
+        }
+        return completed;
+    }
+
+    static void accumulateResumedTask(
+            JsonNode task,
+            Map<String, int[]> perRule,
+            int[] sums,
+            Map<String, Integer> failures
+    ) {
+        for (JsonNode trial : task.path("trials")) {
+            boolean passed = trial.path("passed").asBoolean();
+            if (!passed) {
+                String category = trial.path("category").asText("");
+                if (!category.isEmpty()) failures.merge(category, 1, Integer::sum);
+            }
+            for (JsonNode check : trial.path("checks")) {
+                String name = check.path("name").asText();
+                int[] counts = perRule.computeIfAbsent(name, k -> new int[2]);
+                if (check.path("passed").asBoolean()) counts[0]++;
+                counts[1]++;
+            }
+            JsonNode metrics = trial.path("metrics");
+            sums[0]++;
+            if (passed) sums[1]++;
+            int accepted = metrics.path("acceptedRecommendations").asInt();
+            if (accepted > 0) {
+                sums[2] += metrics.path("executedToolCalls").asInt();
+                sums[3] += accepted;
+            }
+            sums[4] += metrics.path("gatedChecks").asInt();
+            sums[5] += metrics.path("gatedAccepted").asInt();
+            sums[6] += metrics.path("conflictVerifyAttempts").asInt();
         }
     }
 
@@ -658,6 +869,42 @@ class AgentJobSearchEvalV3Tests {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) throw new IllegalStateException(key + " is required");
         return value;
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "Evaluation sleep interrupted");
+        }
+    }
+
+    private static String chatgptPlanHelperOutput(String python, Path helper, String command) {
+        Process process = null;
+        try {
+            process = new ProcessBuilder(python, helper.toString(), command)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!process.waitFor(45, TimeUnit.SECONDS)) {
+                throw new BusinessException("AI_AUTH_FAILED", "Local ChatGPT authorization helper timed out");
+            }
+            if (process.exitValue() != 0) {
+                throw new BusinessException("AI_AUTH_FAILED", "Authorize ChatGPT and select a model in local settings");
+            }
+            String value = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (value.isBlank() || value.chars().anyMatch(Character::isWhitespace)) {
+                throw new BusinessException("AI_AUTH_FAILED", "Invalid response from local authorization helper");
+            }
+            return value;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "Local ChatGPT authorization interrupted");
+        } catch (IOException ex) {
+            throw new BusinessException("AI_AUTH_FAILED", "Could not start local ChatGPT authorization helper");
+        } finally {
+            if (process != null) process.destroyForcibly();
+        }
     }
 
     private static Trial reference(Group group, JsonNode task) throws Exception {

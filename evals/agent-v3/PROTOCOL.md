@@ -19,7 +19,7 @@ v2 的两个正式槽位（baseline、structured）已经用完，见 `evals/age
 
 ## 预先登记的一次正式运行
 
-**current**：被测业务代码为 `31413632511d1805205e51d011dfe0e582122da9`，即创建 v3 时的 main（#123 合入后）。评测基础设施可以在其后只增加 eval 代码的提交上执行。运行入口会检查 `jd-rag-resume-backend/src/main` 与该 SHA 是否一致（包括未跟踪文件），不一致就拒绝运行。报告同时登记实际运行的 commit SHA 和被测业务 SHA。
+**current**：原预登记为 `31413632511d1805205e51d011dfe0e582122da9`（创建 v3 时的 main，#123 合入后，未运行）；于 2026-12-01 首次正式运行前保留旧记录并将被测业务代码更新登记为 `42929ae6eebc77b867d832d3a576bed32353fac5`（见 `RUN-LOG.md`，冻结验收数据、评分规则与 `ACCEPTANCE_DIGEST` 均未改动）。评测基础设施可以在其后只增加 eval 代码的提交上执行。运行入口会检查 `jd-rag-resume-backend/src/main` 与该 SHA 是否一致（包括未跟踪文件），不一致就拒绝运行。报告同时登记实际运行的 commit SHA 和被测业务 SHA。正式运行支持通过标准 OpenAI 兼容参数（`AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`）或显式本地授权通道（`AI_PROVIDER=chatgpt-plan`、`CHATGPT_PLAN_PYTHON`，可选 `AI_MODEL`）调用模型。
 
 预先规定：每个任务独立重复 3 次，合起来算一次运行。报告给出每个任务的通过次数和分母（x/3），三次重复不能当作三个独立任务。dev 和 acceptance 在同一次运行中执行，分组报告。
 

@@ -1,9 +1,12 @@
 package com.arthur.jdragresume.agent.tool;
 
+import com.arthur.jdragresume.agent.JdFreshness;
 import com.arthur.jdragresume.dto.job.JobDescriptionResponse;
 import com.arthur.jdragresume.service.JobDescriptionService;
 import com.arthur.jdragresume.service.JobRequirementExtractor;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -17,9 +20,16 @@ public class GetJobTool implements AgentTool {
     static final int TEXT_LIMIT = 4_000;
 
     private final JobDescriptionService jobDescriptionService;
+    private final JdFreshness freshness;
 
     public GetJobTool(JobDescriptionService jobDescriptionService) {
+        this(jobDescriptionService, null);
+    }
+
+    @Autowired
+    public GetJobTool(JobDescriptionService jobDescriptionService, JdFreshness freshness) {
         this.jobDescriptionService = jobDescriptionService;
+        this.freshness = freshness;
     }
 
     @Override
@@ -42,6 +52,10 @@ public class GetJobTool implements AgentTool {
     @Override
     public Object execute(JsonNode arguments, AgentToolContext context) {
         JobDescriptionResponse job = jobDescriptionService.findById(arguments.get("jobId").asLong());
+        JdFreshness.Status status = freshness == null ? null : freshness.of(job);
+        String freshnessNote = status == JdFreshness.Status.EXPIRED
+                ? "该岗位完整 JD 核实已过期，旧版要求可能已变化，不可直接作为推荐或排除依据，请先调用 verify_boss_job 重新核实。"
+                : null;
         return new Detail(
                 job.id(),
                 job.title(),
@@ -49,6 +63,8 @@ public class GetJobTool implements AgentTool {
                 job.location(),
                 job.employmentType(),
                 job.captureDepth(),
+                status == null ? null : status.name(),
+                freshnessNote,
                 job.sourceUrl(),
                 ToolText.clip(job.description(), TEXT_LIMIT),
                 ToolText.clip(job.requirements(), TEXT_LIMIT),
@@ -59,6 +75,7 @@ public class GetJobTool implements AgentTool {
         );
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     record Detail(
             Long jobId,
             String title,
@@ -66,6 +83,8 @@ public class GetJobTool implements AgentTool {
             String location,
             String employmentType,
             String captureDepth,
+            String jdStatus,
+            String freshnessNote,
             String sourceUrl,
             String description,
             String requirements,

@@ -94,14 +94,79 @@ class ChatGptResponsesProtocolTests {
         assertThatThrownBy(() -> protocol.readCompleted(new StringReader("""
                 data: {"type":"response.output_text.delta","delta":"partial"}
 
-                """))).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> protocol.readCompleted(new StringReader("""
+                """)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo("AI_REQUEST_ERROR");
+
+        for (String quotaEvent : java.util.List.of(
+                """
                 data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}
 
-                """))).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> protocol.readCompleted(new StringReader("""
+                """,
+                """
+                data: {"type":"response.failed","response":{"error":{"code":"usage_limit_reached","message":"Plan quota reached"}}}
+
+                """,
+                """
+                data: {"type":"response.failed","response":{"error":{"type":"insufficient_quota","code":null,"message":"Insufficient quota"}}}
+
+                """,
+                """
+                data: {"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Rate limit reached"}}
+
+                """,
+                """
+                data: {"type":"response.failed","response":{"error":{"code":null,"message":"You've hit your usage limit for GPT-6.2-Sol."}}}
+
+                """
+        )) {
+            assertThatThrownBy(() -> protocol.readCompleted(new StringReader(quotaEvent)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code").isEqualTo("AI_RATE_LIMITED");
+        }
+    }
+
+    @Test
+    void keepsNonQuotaModelFailuresDistinctFromQuotaExhaustionAndStreamErrors() {
+        for (String ordinaryFailure : java.util.List.of(
+                """
+                data: {"type":"response.failed","response":{"error":{"code":"server_error","message":"Upstream model failure"}}}
+
+                """,
+                """
+                data: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"Invalid schema"}}}
+
+                """,
+                """
+                data: {"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"Context length limit exceeded"}}}
+
+                """,
+                """
+                data: {"type":"response.failed","response":{"error":{}}}
+
+                """,
+                """
                 data: {"type":"response.incomplete","response":{}}
 
-                """))).isInstanceOf(BusinessException.class);
+                """,
+                """
+                data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"refusal","refusal":"no"}]}]}}
+
+                """
+        )) {
+            assertThatThrownBy(() -> protocol.readCompleted(new StringReader(ordinaryFailure)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code").isEqualTo("AI_REQUEST_FAILED");
+        }
+
+        java.io.Reader brokenNetwork = new java.io.Reader() {
+            @Override public int read(char[] cbuf, int off, int len) throws java.io.IOException {
+                throw new java.io.EOFException("connection reset by peer");
+            }
+            @Override public void close() { }
+        };
+        assertThatThrownBy(() -> protocol.readCompleted(brokenNetwork))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo("AI_REQUEST_ERROR");
     }
 }

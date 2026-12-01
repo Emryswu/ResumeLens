@@ -393,7 +393,7 @@ sequenceDiagram
 - 只按步推送事件（每次工具调用 / 最终回答各一个事件），还没有做 token 级流式输出。
 - 超过阈值的早期轮次会压成摘要，最近轮次保留原文；摘要有损，且只作不可信会话数据。长期偏好单独按用户落库。
 - deadline 只在步与步之间生效：工具执行本身无法中断，比如首次建 ONNX 索引可能需要数秒。
-- 模型规划质量靠 [`evals/agent-v3/`](evals/agent-v3/) 的固定任务评测，而不是单元测试：它用生产接线的 `AgentLoop` 和工具回放构造的 BOSS 快照。离线检查在 CI 里跑，用真实模型的正式运行需要 Key，v3 的正式运行还没有做（v2 的结果见 `evals/agent-v2/`）。单元测试证明的是循环、确认闸与校验逻辑正确。
+- 模型规划质量靠 [`evals/agent-v3/`](evals/agent-v3/) 的固定任务评测，而不是单元测试：它用生产接线的 `AgentLoop` 和工具回放构造的 BOSS 快照。离线检查在 CI 里跑；真实模型正式验收（槽位 `current`，业务提交 `42929ae`，模型 `gpt-6.2-sol`，dev 与冻结 acceptance 各 11 题 × 3 次重复共 66 轮，见 [`evals/agent-v3/RUN-LOG.md`](evals/agent-v3/RUN-LOG.md) 与 [`results/2026-12-01T10-12-35.233757500Z-current.json`](evals/agent-v3/results/2026-12-01T10-12-35.233757500Z-current.json)）已完成：dev 任务完成率 **31/33（93.9%）**、冻结 acceptance 完成率 **29/33（87.9%）**（合计 **60/66，90.9%**），门槛误推荐率 **0/30（0%）**、冲突核实违规 **0 次**、计划协议错误（`PLAN_PROTOCOL`）**0 次**，单条有效推荐平均工具调用 **9.12 次（dev）/ 9.36 次（acceptance）**（v2 历史结果见 `evals/agent-v2/`）。单元测试证明的是循环、确认闸与校验逻辑正确。
 
 ### Planning / Memory
 

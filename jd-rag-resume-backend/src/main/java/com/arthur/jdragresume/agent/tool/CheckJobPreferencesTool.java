@@ -1,10 +1,13 @@
 package com.arthur.jdragresume.agent.tool;
 
+import com.arthur.jdragresume.agent.JdFreshness;
 import com.arthur.jdragresume.dto.job.JobDescriptionResponse;
 import com.arthur.jdragresume.service.JobAvailabilityMatcher;
 import com.arthur.jdragresume.service.JobDescriptionService;
 import com.arthur.jdragresume.service.JobSearchPreferencesService;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -16,10 +19,18 @@ public class CheckJobPreferencesTool implements AgentTool {
 
     private final JobDescriptionService jobs;
     private final JobSearchPreferencesService preferences;
+    private final JdFreshness freshness;
 
     public CheckJobPreferencesTool(JobDescriptionService jobs, JobSearchPreferencesService preferences) {
+        this(jobs, preferences, null);
+    }
+
+    @Autowired
+    public CheckJobPreferencesTool(JobDescriptionService jobs, JobSearchPreferencesService preferences,
+                                   JdFreshness freshness) {
         this.jobs = jobs;
         this.preferences = preferences;
+        this.freshness = freshness;
     }
 
     @Override public String name() { return "check_job_preferences"; }
@@ -38,12 +49,18 @@ public class CheckJobPreferencesTool implements AgentTool {
     @Override public Object execute(JsonNode arguments, AgentToolContext context) {
         JobDescriptionResponse job = jobs.findById(arguments.get("jobId").asLong());
         var own = preferences.forUser(context.user().getId());
-        return new Result(job.id(), job.captureDepth(), own.configured(),
+        JdFreshness.Status status = freshness == null ? null : freshness.of(job);
+        String caveat = "仅为显式 JD 字句的保守检查；含糊条件、最早到岗要求仍需向 HR 核实";
+        if (status == JdFreshness.Status.EXPIRED) {
+            caveat += "；且当前完整 JD 核实已过期，请调用 verify_boss_job 重新核实最新要求";
+        }
+        return new Result(job.id(), job.captureDepth(), status == null ? null : status.name(), own.configured(),
                 JobAvailabilityMatcher.compare(own, job.captureDepth(), job.description(),
                         job.requirements(), job.location()),
-                "仅为显式 JD 字句的保守检查；含糊条件、最早到岗要求仍需向 HR 核实");
+                caveat);
     }
 
-    record Result(Long jobId, String captureDepth, boolean preferencesConfigured,
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Result(Long jobId, String captureDepth, String jdStatus, boolean preferencesConfigured,
                   JobAvailabilityMatcher.Comparison findings, String caveat) { }
 }
