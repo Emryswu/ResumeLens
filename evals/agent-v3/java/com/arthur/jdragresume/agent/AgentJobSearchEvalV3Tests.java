@@ -499,9 +499,10 @@ class AgentJobSearchEvalV3Tests {
         assertEquals(ACCEPTANCE_DIGEST, AgentEvalV3.acceptanceDigest(), "acceptance 输入与冻结版本不一致，拒绝正式运行");
         requireTargetBusinessCode();
         String provider = System.getenv("AI_PROVIDER");
+        boolean chatGptPlan = "chatgpt-plan".equalsIgnoreCase(provider);
         String modelId;
         AgentModel model;
-        if ("chatgpt-plan".equalsIgnoreCase(provider)) {
+        if (chatGptPlan) {
             String python = require("CHATGPT_PLAN_PYTHON");
             Path helper = Path.of("..", "tools", "chatgpt-plan", "chatgpt_plan.py").toAbsolutePath().normalize();
             String override = System.getenv("AI_MODEL");
@@ -511,8 +512,10 @@ class AgentJobSearchEvalV3Tests {
             ai.setModel(modelId);
             var client = AiClient.forLocalChatGpt(ai, JSON, () -> chatgptPlanHelperOutput(python, helper, "token"));
             var delegate = new OpenAiCompatibleAgentModel(client);
-            model = (system, transcript, tools, timeout) -> delegate.next(system, transcript, tools, timeout,
-                    ReasoningEffort.DEFAULT);
+            model = (system, transcript, tools, timeout) -> {
+                sleepQuietly(800);
+                return delegate.next(system, transcript, tools, timeout, ReasoningEffort.DEFAULT);
+            };
         } else {
             String key = require("AI_API_KEY");
             String endpoint = require("AI_BASE_URL");
@@ -566,15 +569,31 @@ class AgentJobSearchEvalV3Tests {
                     }
                     boolean referencePassed = reference(group, task).passed();
                     List<Trial> completedTrials = new ArrayList<>();
+                    long[] rateLimitBackoffsMs = chatGptPlan ? new long[]{30_000L, 60_000L, 120_000L} : new long[0];
                     for (int repetition = 1; repetition <= REPETITIONS; repetition++) {
-                        Trial result = AgentEvalV3.run(group, task, scenario -> model);
-                        Optional<String> outage = providerFailure(result);
+                        Trial result = null;
+                        Optional<String> outage = Optional.empty();
+                        for (int attempt = 0; attempt <= rateLimitBackoffsMs.length; attempt++) {
+                            result = AgentEvalV3.run(group, task, scenario -> model);
+                            outage = providerFailure(result);
+                            if (outage.isPresent() && "AI_RATE_LIMITED".equals(outage.get())
+                                    && attempt < rateLimitBackoffsMs.length) {
+                                long waitMs = rateLimitBackoffsMs[attempt];
+                                System.out.println("Rate limited on " + name + "/" + taskId + " repetition " + repetition
+                                        + "; cooling down " + (waitMs / 1000) + "s before clean retry ("
+                                        + (attempt + 1) + "/" + rateLimitBackoffsMs.length + ")");
+                                sleepQuietly(waitMs);
+                                continue;
+                            }
+                            break;
+                        }
                         if (outage.isPresent()) {
                             abortReason = outage.get() + "（" + name + "/" + taskId + " 第 " + repetition
                                     + " 次）；该次 trial 未计入结果";
                             throw new IllegalStateException("模型服务商故障 " + outage.get() + "，中止本次运行");
                         }
                         completedTrials.add(result);
+                        if (chatGptPlan) sleepQuietly(3_000L);
                     }
                     List<Map<String, Object>> trials = new ArrayList<>();
                     int passed = 0;
@@ -837,6 +856,15 @@ class AgentJobSearchEvalV3Tests {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) throw new IllegalStateException(key + " is required");
         return value;
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "Evaluation sleep interrupted");
+        }
     }
 
     private static String chatgptPlanHelperOutput(String python, Path helper, String command) {
