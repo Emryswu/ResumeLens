@@ -5,7 +5,7 @@
   "targetBusinessSha" : "42929ae6eebc77b867d832d3a576bed32353fac5",
   "modelId" : "gpt-6.2-sol",
   "slot" : "current",
-  "resumedFrom" : "C:\\code\\ResumeLens\\evals\\agent-v3\\results\\2026-12-01T08-05-07.954170300Z-current.json",
+  "resumedFrom" : "results/2026-12-01T08-05-07.954170300Z-current.json",
   "status" : "interrupted",
   "abortReason" : "AI_RATE_LIMITED（acceptance/v3a02-inherit-two-turns 第 1 次）；该次 trial 未计入结果",
   "acceptanceDigest" : "982eedc19accdc7104748d2510918ff6e8ade882b16e507892860e1c227dbac0",

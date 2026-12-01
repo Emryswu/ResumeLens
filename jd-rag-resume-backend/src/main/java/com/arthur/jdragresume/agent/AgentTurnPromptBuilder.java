@@ -81,7 +81,8 @@ final class AgentTurnPromptBuilder {
                 && !workflow.reachedTarget()
                 && inCandidateEvaluationPhase(planned, workflow);
         boolean allowsEarlyCompletion = workflow != null
-                && (workflow.haltReason() != null || inCandidateEvaluationPhase(planned, workflow));
+                && (workflow.haltReason() != null
+                    || !deferSubmitForExpired && inCandidateEvaluationPhase(planned, workflow));
         if (repairingRecommendations) {
             tools.addAll(toolsMatching(REPAIR_TOOLS));
             instruction.append("\n上次提交中通过的岗位已保留，只需重提 rejected 中的岗位。")
@@ -114,8 +115,12 @@ final class AgentTurnPromptBuilder {
             tools.addAll(toolsMatching(Set.of(SubmitRecommendationsTool.TOOL)));
             instruction.append("\n本轮合格候选目标已达到，停止更多浏览器采集和核实，现在提交已检查岗位。");
         }
+        if (workflow != null && !deferSubmitForExpired && !workflow.pendingExpiredVerify().isEmpty()) {
+            instruction.append("\n剩余工具步数不足以保证全部过期岗位重新核实和提交。收尾时须明确列出仍未核实的过期岗位：jobId=")
+                    .append(workflow.pendingExpiredVerify()).append("；不得凭旧 JD 推荐或排除。");
+        }
         return new StepContext(instruction.toString(), tools, jobSearch, relevanceReplan,
-                candidateEvalPhase, allowsEarlyCompletion);
+                candidateEvalPhase, allowsEarlyCompletion, deferSubmitForExpired);
     }
 
     private void appendCandidateEvaluationGuidance(
@@ -268,11 +273,12 @@ final class AgentTurnPromptBuilder {
             boolean jobSearch,
             boolean relevanceReplan,
             boolean candidateEvaluationPhase,
-            boolean allowsEarlyCompletion
+            boolean allowsEarlyCompletion,
+            boolean requiresExpiredVerification
     ) {
         StepContext(String instruction, List<AgentModel.ToolDefinition> tools,
                     boolean jobSearch, boolean relevanceReplan) {
-            this(instruction, tools, jobSearch, relevanceReplan, false, false);
+            this(instruction, tools, jobSearch, relevanceReplan, false, false, false);
         }
 
         boolean allowsCandidateTool(String toolName) {

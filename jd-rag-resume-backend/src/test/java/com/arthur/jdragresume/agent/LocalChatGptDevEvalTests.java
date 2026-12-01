@@ -97,7 +97,7 @@ class LocalChatGptDevEvalTests {
             String requestedTaskId,
             Path report
     ) throws IOException {
-        Set<String> completedTasks = loadCompletedTasks(report);
+        Set<String> completedTasks = loadCompletedTasks(report, modelId);
         List<String> executed = new ArrayList<>();
         for (JsonNode task : group.tasks()) {
             String id = task.path("id").asText();
@@ -149,7 +149,7 @@ class LocalChatGptDevEvalTests {
         return new SuiteOutcome(STATUS_COMPLETED, null, report, List.copyOf(executed));
     }
 
-    static Set<String> loadCompletedTasks(Path report) throws IOException {
+    static Set<String> loadCompletedTasks(Path report, String modelId) throws IOException {
         Set<String> completed = new LinkedHashSet<>();
         if (report == null || !Files.exists(report)) return completed;
         for (String line : Files.readAllLines(report, StandardCharsets.UTF_8)) {
@@ -157,6 +157,9 @@ class LocalChatGptDevEvalTests {
             JsonNode row = JSON.readTree(line);
             String task = row.path("task").asText("");
             if (task.isEmpty()) continue;
+            if (!modelId.equals(row.path("model").asText())) {
+                throw new IllegalStateException("Development evaluation report model mismatch: " + report);
+            }
             String status = row.path("status").asText("");
             String category = row.path("category").asText("");
             boolean isInterrupted = STATUS_INTERRUPTED.equals(status) || CATEGORY_INFRA_ERROR.equals(category);
@@ -285,6 +288,17 @@ class LocalChatGptDevEvalTests {
             assertEquals("PASS", finalResults.get(id).path("category").asText(), id);
         }
         assertEquals(completedFirst.path("transcript"), finalResults.get("v3d03-stop-login").path("transcript"));
+    }
+
+    @Test
+    void resumeRejectsReportFromDifferentModel(@TempDir Path tempDir) throws Exception {
+        Path report = tempDir.resolve("other-model.jsonl");
+        Files.writeString(report, """
+                {"task":"v3d03-stop-login","model":"other-model","status":"COMPLETED","passed":true}
+                """, StandardCharsets.UTF_8);
+
+        assertEquals(Set.of("v3d03-stop-login"), loadCompletedTasks(report, "other-model"));
+        assertThrows(IllegalStateException.class, () -> loadCompletedTasks(report, "gpt-6.2-sol"));
     }
 
     @Test

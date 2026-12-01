@@ -536,9 +536,7 @@ class AgentJobSearchEvalV3Tests {
             if (!resumePath.isAbsolute()) resumePath = ROOT.resolve(resumePath);
             resumePath = resumePath.toAbsolutePath().normalize();
             resumedTasks = loadResumedTasks(resumePath, slot, modelId);
-            resumedFrom = resumePath.startsWith(ROOT)
-                    ? ROOT.relativize(resumePath).toString().replace('\\', '/')
-                    : resumePath.toString();
+            resumedFrom = reportResumeSource(resumePath);
         }
         Instant time = Instant.now();
         List<Map<String, Object>> results = new ArrayList<>();
@@ -740,6 +738,21 @@ class AgentJobSearchEvalV3Tests {
         Path completedFile = tempDir.resolve("completed.json");
         Files.writeString(completedFile, JSON.writeValueAsString(valid), StandardCharsets.UTF_8);
         assertThrows(IllegalStateException.class, () -> loadResumedTasks(completedFile, "current", "gpt-6.2-sol"));
+    }
+
+    static String reportResumeSource(Path resumePath) {
+        Path root = ROOT.toAbsolutePath().normalize();
+        Path absolute = resumePath.toAbsolutePath().normalize();
+        return absolute.startsWith(root)
+                ? root.relativize(absolute).toString().replace('\\', '/')
+                : "external/" + absolute.getFileName();
+    }
+
+    @Test
+    void resumeSourceDoesNotExposeMachinePaths(@TempDir Path tempDir) {
+        assertEquals("results/report.json",
+                reportResumeSource(ROOT.resolve("results/report.json").toAbsolutePath()));
+        assertEquals("external/report.json", reportResumeSource(tempDir.resolve("report.json")));
     }
 
     static Map<String, JsonNode> loadResumedTasks(Path resumePath, String slot, String modelId) throws IOException {

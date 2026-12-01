@@ -341,6 +341,10 @@ public class AgentLoop {
             List<AgentMessage> transcript,
             int steps
     ) {
+        if (stepContext.requiresExpiredVerification()) {
+            return fail(sink, transcript, steps, State.FAILED, "AGENT_PLAN_INCOMPLETE",
+                    "仍有高相关过期岗位需要重新核实，保留已获得的结果");
+        }
         if (recommendationFormatter.recommendationAttempts(transcript) > 0
                 || recommendationFormatter.resumeEvidenceRejected(transcript)) {
             return finishSubmittedRecommendations(sink, transcript, steps);

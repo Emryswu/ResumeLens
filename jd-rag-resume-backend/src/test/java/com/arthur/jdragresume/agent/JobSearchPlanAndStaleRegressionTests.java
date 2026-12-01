@@ -260,6 +260,33 @@ class JobSearchPlanAndStaleRegressionTests {
     }
 
     @Test
+    void modelCannotFinishWhileHighSimilarityExpiredCandidateStillNeedsVerification() {
+        LocalDateTime stale = LocalDateTime.now(clock).minus(MAX_AGE).minusDays(10);
+        library.put(101L, job(101L, "Go 后端开发实习", "成都·高新区",
+                "负责下单接口，" + EVIDENCE_OK + "。实习期至少 6 个月，每周至少 4 天到岗。",
+                "1. 本科及以上学历。", "FULL", stale));
+        similarities.put(101L, 0.87);
+
+        AtomicInteger step = new AtomicInteger();
+        AgentModel model = (system, transcript, tools, timeout) -> switch (step.getAndIncrement()) {
+            case 0 -> plan("get_resume", "get_job_search_preferences", "rank_jobs_for_resume",
+                    "get_job", "submit_recommendations");
+            case 1 -> call("r", "get_resume", "{\"resumeId\":1}");
+            case 2 -> call("p", "get_job_search_preferences", "{}");
+            case 3 -> call("rk", "rank_jobs_for_resume", "{\"resumeId\":1,\"jobIds\":[101]}");
+            default -> AgentModel.Reply.answer("没有合适岗位，直接结束。");
+        };
+        var outcome = loop(model).run(new TranscriptPolicy(properties).normalize(
+                        List.of(AgentMessage.user("从职位库找成都 Go 实习")), null),
+                null, context, new RecordingSink(), () -> false, clock.millis(),
+                new AgentLoop.TurnOptions(null, List.of(), false));
+
+        assertEquals(List.of(101L), JobSearchWorkflow.inspect(outcome.transcript(), mapper).pendingExpiredVerify());
+        assertEquals(AgentLoop.State.FAILED, outcome.state(),
+                "an answer without mandatory re-verification must not complete the turn");
+    }
+
+    @Test
     void expiredDeferralIsLiftedWhenRemainingToolStepsAreLow() {
         LocalDateTime stale = LocalDateTime.now(clock).minus(MAX_AGE).minusDays(10);
         library.put(101L, job(101L, "Go 后端开发实习", "成都·高新区",
@@ -292,6 +319,8 @@ class JobSearchPlanAndStaleRegressionTests {
         var stepContext = promptBuilder.buildStepContext("base", transcript, JobSearchContext.empty(),
                 PlanProgress.of(transcript, mapper, registry()), false);
         assertTrue(stepContext.tools().stream().anyMatch(t -> SubmitRecommendationsTool.TOOL.equals(t.name())));
+        assertFalse(stepContext.requiresExpiredVerification());
+        assertTrue(stepContext.instruction().contains("仍未核实的过期岗位"));
     }
 
     @Test
