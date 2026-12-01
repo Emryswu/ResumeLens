@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ResumeLens · JD 与简历匹配</title>
+  <meta name="description" content="ResumeLens 项目展示：本地 ONNX 与 Lucene 的 Hybrid RAG 证据链、求职助手和 Chrome 扩展。页面数字摘自本仓库已提交的实验报告。">
+  <link rel="canonical" href="https://emryswu.github.io/ResumeLens/">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#content">跳到正文</a>
+  <header class="wrap">
+    <div class="brand">
+      <a href="https://github.com/Emryswu/ResumeLens">ResumeLens</a>
+      <nav>
+        <a href="#product">产品</a>
+        <a href="#screens">界面</a>
+        <a href="#evidence">实验</a>
+        <a href="#limits">边界</a>
+      </nav>
+    </div>
+    <h1>一份简历，对着岗位库找出能引用的证据。</h1>
+    <p class="lede">ResumeLens 用本地 ONNX 向量和 Lucene 做 JD 与简历匹配。精析在关键词重排之后用语义阈值决定哪些简历块进入提示词；写操作要人确认。本页数字摘自仓库里已经提交的报告，没有为了做这个页面重跑实验。</p>
+    <p class="meta">作者 Emrys · <a href="https://github.com/Emryswu/ResumeLens">Emryswu/ResumeLens</a> · 生产默认值 chunk <span data-metric="rag-chunk-size">900</span> / overlap <span data-metric="rag-chunk-overlap">120</span> / Top-<span data-metric="rag-top-k">5</span> / minSimilarity <span data-metric="rag-min-similarity">0.72</span></p>
+  </header>
+
+  <main id="content">
+    <section class="section wrap" id="product">
+      <h2>三条链路</h2>
+      <div class="cards">
+        <article class="card">
+          <span class="kicker">粗排</span>
+          <h3>整篇向量，只读</h3>
+          <p>简历和每条 JD 各一条整篇 embedding，在内存里做余弦排序。过期向量返回 409，要显式刷新后才重新写入。</p>
+        </article>
+        <article class="card">
+          <span class="kicker">精析</span>
+          <h3>分块 RAG</h3>
+          <p>只对语义靠前的岗位做分块、Lucene 召回和阈值门控。没有块过阈时记 0 分，不调用生成模型。优势和缺口里的 chunk 编号由程序校验。</p>
+        </article>
+        <article class="card">
+          <span class="kicker">采集</span>
+          <h3>助手与扩展</h3>
+          <p>手写 tool calling，会话在服务端。Chrome 扩展可以在当前职位页手动匹配，也可以在授权后只读搜索和核实。扩展不点击沟通，也不发消息。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap" id="screens">
+      <h2>界面从哪来</h2>
+      <p>前两张是新版界面，页面数据来自本地 mock 后端，报告是离线 mock，没有调用真实大模型。后两张是改版前的真实运行：Spring Boot、MySQL、本地 ONNX、Lucene，生成模型是 DeepSeek。</p>
+      <div class="shots">
+        <figure class="shot">
+          <img src="screenshots/20-workbench.png" alt="新版岗位匹配工作台：左侧选择简历，右侧粘贴职位描述或从职位库选择。数据为 mock。">
+          <figcaption><strong>工作台 · mock</strong>左选简历，右粘贴 JD 或从职位库选择。配图来自改版时的实际页面，报告数据是离线 mock。</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="screenshots/09-workspace-report-full.png" alt="新版结构化匹配报告，展示匹配分、结论、优势和缺口。数据为 mock。">
+          <figcaption><strong>匹配报告 · mock</strong>匹配分、结论、分类后的优势和缺口。检索参数收在「检索详情」里。</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="screenshots/05-rag-evidence.png" alt="旧版 RAG 检索证据链，展示每个候选块的相似度和是否进入 prompt。来自真实检索。">
+          <figcaption><strong>证据链 · 真实检索</strong>每个候选块有所属小节、boost 关键词、是否进入 prompt 和原始相似度。README 记录的 <code>raw=0.8573 · status=kept</code> 来自这次真实计算。</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="screenshots/06-assistant-timeline.png" alt="旧版 AI 助手工具调用时间线，由真实 DeepSeek 驱动。">
+          <figcaption><strong>助手时间线 · 真实 DeepSeek</strong>模型先读简历、再给职位库排序，然后读取职位并检索证据。这是改版前的布局。</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section wrap" id="evidence">
+      <h2>检索实验</h2>
+      <p>指标衡量的是「哪些分块应作为证据进入 prompt」。Agent 评测按各自协议另行记录，本页不引用其分数。</p>
+
+      <h3>dev 集</h3>
+      <p><span data-metric="dev-pairs">18</span> 组构造配对上的阈值扫描：十档网格 <span data-metric="sweep-grid">180</span> 条，加上补测 0.72 的 <span data-metric="sweep-extra">18</span> 条，合计 <span data-metric="sweep-retrieves">198</span> 条。0.70、0.72、0.75 的块 F1 都是 <span data-metric="sweep-f1">0.957</span>。0.72 是按块级边界校准后写入生产配置的值。</p>
+      <div class="table-wrap">
+        <table>
+          <caption>同一 dev 集上，全文直喂与生产 RAG。触发次数按零证据短路规则计算。</caption>
+          <thead>
+            <tr><th>策略</th><th>块 F1</th><th>预计触发 LLM</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>全文 baseline</td>
+              <td><span data-metric="ablation-full-f1">0.468</span></td>
+              <td><span data-metric="ablation-full-llm">18</span></td>
+            </tr>
+            <tr>
+              <td>RAG（900 / Top-5 / 0.72）</td>
+              <td><span data-metric="ablation-rag-f1">0.957</span></td>
+              <td><span data-metric="ablation-rag-llm">6</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>本实验没有调用付费 LLM。来源：<a href="https://github.com/Emryswu/ResumeLens/blob/main/experiments/threshold-sweep/RESULTS.md">阈值扫描</a>、<a href="https://github.com/Emryswu/ResumeLens/blob/main/experiments/rag-ablation/RESULTS.md">消融</a>。</p>
+
+      <h3>holdout v1</h3>
+      <p>正式运行日期 <span data-metric="holdout-date">2026-09-16</span>，被测 commit <span data-metric="holdout-commit">86db5e1b361e57affe5047434426b9f41eb6bdee</span>。正 / 负 / 难负各 <span data-metric="holdout-positive-n">12</span> / <span data-metric="holdout-negative-n">12</span> / <span data-metric="holdout-hard-negative-n">12</span>。已见领域 <span data-metric="holdout-seen-n">18</span> 组，新领域 <span data-metric="holdout-new-n">18</span> 组。生产 RAG 触发证据门 <span data-metric="holdout-gated">13</span> / <span data-metric="holdout-total">36</span>。</p>
+      <div class="table-wrap">
+        <table>
+          <caption>holdout v1 的生产 RAG。seen_domain 与 new_domain 分开报，不合成一个总分。</caption>
+          <thead>
+            <tr><th>分层</th><th>块精度</th><th>块 F1</th><th>门控准确率</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>seen_domain</td>
+              <td><span data-metric="holdout-seen-p">1.000</span></td>
+              <td><span data-metric="holdout-seen-f1">1.000</span></td>
+              <td><span data-metric="holdout-seen-gate">1.000</span></td>
+            </tr>
+            <tr>
+              <td>new_domain</td>
+              <td><span data-metric="holdout-new-p">0.545</span></td>
+              <td><span data-metric="holdout-new-f1">0.706</span></td>
+              <td><span data-metric="holdout-new-gate">0.944</span></td>
+            </tr>
+            <tr>
+              <td>hard_negative</td>
+              <td><span data-metric="holdout-hard-p">0.000</span></td>
+              <td><span data-metric="holdout-hard-f1">0.000</span></td>
+              <td><span data-metric="holdout-hard-gate">0.917</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>来源：<a href="https://github.com/Emryswu/ResumeLens/blob/main/experiments/holdout/RESULTS.md">holdout 结果</a>。这次运行之后，生产默认值仍是上面的 900 / 120 / Top-5 / 0.72，没有按 holdout 改参数。</p>
+    </section>
+
+    <section class="section wrap" id="limits">
+      <h2>这些数字不能外推成什么</h2>
+      <div class="note">
+        <p>块级金标由人工挑定的 goldPhrases 按字面命中派生。它会偏向关键词通路，所以块级 P/R/F1 不是最终 LLM 匹配准确率，也不是录用概率。</p>
+        <p>seen_domain 的块 F1 1.000 不宜作为强结论：该格实际只有 6 个正样本。</p>
+        <p>难负样本里，H07 过门并贡献 1 个 pairFp；H09、H10 未过 0.72 门槛。hard_negative 的门控准确率要连同这个标注边界一起看。</p>
+        <p>简历是作者构造的，JD 来自招聘页抓取后脱敏。标注是单人完成的，没有第二标注者。样本是两位数，只够支持量级判断。</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>ResumeLens 是个人学习项目。模型权重和依赖遵循各自许可证。完整说明见 <a href="https://github.com/Emryswu/ResumeLens/blob/main/README.md">README</a>。</p>
+  </footer>
+</body>
+</html>
