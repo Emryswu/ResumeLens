@@ -513,7 +513,7 @@ class AgentJobSearchEvalV3Tests {
             var client = AiClient.forLocalChatGpt(ai, JSON, () -> chatgptPlanHelperOutput(python, helper, "token"));
             var delegate = new OpenAiCompatibleAgentModel(client);
             model = (system, transcript, tools, timeout) -> {
-                sleepQuietly(800);
+                sleepQuietly(1_500L);
                 return delegate.next(system, transcript, tools, timeout, ReasoningEffort.DEFAULT);
             };
         } else {
@@ -569,7 +569,7 @@ class AgentJobSearchEvalV3Tests {
                     }
                     boolean referencePassed = reference(group, task).passed();
                     List<Trial> completedTrials = new ArrayList<>();
-                    long[] rateLimitBackoffsMs = chatGptPlan ? new long[]{30_000L, 60_000L, 120_000L} : new long[0];
+                    long[] rateLimitBackoffsMs = chatGptPlan ? new long[]{60_000L, 180_000L, 360_000L} : new long[0];
                     for (int repetition = 1; repetition <= REPETITIONS; repetition++) {
                         Trial result = null;
                         Optional<String> outage = Optional.empty();
@@ -593,7 +593,7 @@ class AgentJobSearchEvalV3Tests {
                             throw new IllegalStateException("模型服务商故障 " + outage.get() + "，中止本次运行");
                         }
                         completedTrials.add(result);
-                        if (chatGptPlan) sleepQuietly(3_000L);
+                        if (chatGptPlan) sleepQuietly(5_000L);
                     }
                     List<Map<String, Object>> trials = new ArrayList<>();
                     int passed = 0;

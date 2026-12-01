@@ -22,3 +22,4 @@ v3 只登记 `current` 这一个正式槽位，见 `PROTOCOL.md`。
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-01T08:05:07.954170300Z | b6f6dbf445348489a452707b35b8c95bf4c11a36 | gpt-6.2-sol | current | interrupted | results/2026-12-01T08-05-07.954170300Z-current.json |
 | 2026-12-01T09:53:23.302556700Z | 202ecf80126a874bcf476a182790d666ffc13c91 | gpt-6.2-sol | current | interrupted | results/2026-12-01T09-53-23.302556700Z-current.json |
+| 2026-12-01T10:04:37.456991100Z | 4768452aa3accd95de88d7386c2e621a4ab23647 | gpt-6.2-sol | current | interrupted | results/2026-12-01T10-04-37.456991100Z-current.json |
