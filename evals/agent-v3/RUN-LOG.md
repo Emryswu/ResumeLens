@@ -4,13 +4,16 @@
 
 | 槽位 | 被测业务代码 | 说明 |
 | --- | --- | --- |
-| current | `31413632511d1805205e51d011dfe0e582122da9` | 创建 v3 时的 main（#123 合入后），每个任务重复 3 次，dev 与 acceptance 同一次运行 |
+| current（原登记，未运行） | `31413632511d1805205e51d011dfe0e582122da9` | 创建 v3 时的 main（#123 合入后），未执行正式运行，于首次正式运行前由下方最新固定版本取代（保留此行以便追溯） |
+| current | `42929ae6eebc77b867d832d3a576bed32353fac5` | 2026-12-01 首次正式运行前更新登记：合入 #125-#150、求职计划 Prompt 与过期重验状态机同步（`fdbc038`）及 ChatGPT 订阅评测支持（`42929ae`），dev 回归 11/11 PASS 后固定。每个任务重复 3 次，dev 与 acceptance 同一次运行 |
 
-v3 只登记这一个槽位，见 `PROTOCOL.md`。
+v3 只登记 `current` 这一个正式槽位，见 `PROTOCOL.md`。
 
 ## 接线修复与 dev 参考解更新
 
-（暂无）
+- 2026-12-01（首次正式运行前）：在未触碰任何冻结资产（`tasks/acceptance.json`、`snapshots/acceptance/`、`AgentEvalV3Grading.java` 及 `ACCEPTANCE_DIGEST` 均保持原样）的前提下，仅更新评估侧非冻结文件 `AgentJobSearchEvalV3Tests.java`、`PROTOCOL.md` 与本文件：
+  1. 保留旧预登记 SHA `31413632511d1805205e51d011dfe0e582122da9` 记录，将待测目标 `TARGET_BUSINESS` 更新为最新固定业务提交 `42929ae6eebc77b867d832d3a576bed32353fac5`；
+  2. 为正式验收入口 `realModelRunsOnlyWhenExplicitlyRequested` 补充显式 `AI_PROVIDER=chatgpt-plan` 通道（复用 `AiClient.forLocalChatGpt` 与本地授权助手，保留原 `AI_API_KEY`/`AI_BASE_URL` 路径不变）。未改动 `jd-rag-resume-backend/src/main` 任何文件。
 
 ## 运行
 

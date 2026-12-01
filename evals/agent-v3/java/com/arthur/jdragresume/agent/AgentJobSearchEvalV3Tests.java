@@ -15,18 +15,22 @@ import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
 import com.arthur.jdragresume.agent.tool.VerifyBossJobTool;
 import com.arthur.jdragresume.ai.AiClient;
 import com.arthur.jdragresume.ai.AiProperties;
+import com.arthur.jdragresume.ai.ReasoningEffort;
+import com.arthur.jdragresume.exception.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static com.arthur.jdragresume.agent.AgentEvalV3.JSON;
@@ -39,8 +43,12 @@ import static org.mockito.Mockito.mock;
  * through {@link #realModelRunsOnlyWhenExplicitlyRequested} with RUN_AGENT_EVAL=true (see evals/agent-v3/PROTOCOL.md).
  */
 class AgentJobSearchEvalV3Tests {
-    /** Business code under test for the single pre-registered slot: main when v3 was written (after #123). */
-    static final String TARGET_BUSINESS = "31413632511d1805205e51d011dfe0e582122da9";
+    /**
+     * Business code under test for the single pre-registered slot.
+     * Originally pre-registered at 31413632511d1805205e51d011dfe0e582122da9 (never run);
+     * updated before the first formal run to 42929ae6eebc77b867d832d3a576bed32353fac5 (see RUN-LOG.md).
+     */
+    static final String TARGET_BUSINESS = "42929ae6eebc77b867d832d3a576bed32353fac5";
     /** Frozen acceptance inputs. Changing any acceptance task or snapshot changes this value; see PROTOCOL.md. */
     static final String ACCEPTANCE_DIGEST = "982eedc19accdc7104748d2510918ff6e8ade882b16e507892860e1c227dbac0";
     static final List<String> SLOTS = List.of("current");
@@ -485,18 +493,35 @@ class AgentJobSearchEvalV3Tests {
     void realModelRunsOnlyWhenExplicitlyRequested() throws Exception {
         Assumptions.assumeTrue("true".equals(System.getenv("RUN_AGENT_EVAL")),
                 "Only offline scripted checks run in CI; the real model is never called");
-        String key = require("AI_API_KEY");
-        String endpoint = require("AI_BASE_URL");
-        String modelId = require("AI_MODEL");
         String slot = require("AGENT_EVAL_SLOT");
         requireRunnable(slot, Files.readString(ROOT.resolve("RUN-LOG.md")));
         assertEquals(ACCEPTANCE_DIGEST, AgentEvalV3.acceptanceDigest(), "acceptance 输入与冻结版本不一致，拒绝正式运行");
         requireTargetBusinessCode();
-        AiProperties ai = new AiProperties();
-        ai.setApiKey(key);
-        ai.setBaseUrl(endpoint);
-        ai.setModel(modelId);
-        var model = new OpenAiCompatibleAgentModel(new AiClient(ai, JSON));
+        String provider = System.getenv("AI_PROVIDER");
+        String modelId;
+        AgentModel model;
+        if ("chatgpt-plan".equalsIgnoreCase(provider)) {
+            String python = require("CHATGPT_PLAN_PYTHON");
+            Path helper = Path.of("..", "tools", "chatgpt-plan", "chatgpt_plan.py").toAbsolutePath().normalize();
+            String override = System.getenv("AI_MODEL");
+            modelId = override == null || override.isBlank()
+                    ? chatgptPlanHelperOutput(python, helper, "selected-model") : override;
+            AiProperties ai = new AiProperties();
+            ai.setModel(modelId);
+            var client = AiClient.forLocalChatGpt(ai, JSON, () -> chatgptPlanHelperOutput(python, helper, "token"));
+            var delegate = new OpenAiCompatibleAgentModel(client);
+            model = (system, transcript, tools, timeout) -> delegate.next(system, transcript, tools, timeout,
+                    ReasoningEffort.DEFAULT);
+        } else {
+            String key = require("AI_API_KEY");
+            String endpoint = require("AI_BASE_URL");
+            modelId = require("AI_MODEL");
+            AiProperties ai = new AiProperties();
+            ai.setApiKey(key);
+            ai.setBaseUrl(endpoint);
+            ai.setModel(modelId);
+            model = new OpenAiCompatibleAgentModel(new AiClient(ai, JSON));
+        }
         String sha = git("rev-parse", "HEAD").strip();
         if (!sha.matches("[0-9a-f]{40}")) throw new IllegalStateException("Cannot determine commit SHA");
         Instant time = Instant.now();
@@ -658,6 +683,33 @@ class AgentJobSearchEvalV3Tests {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) throw new IllegalStateException(key + " is required");
         return value;
+    }
+
+    private static String chatgptPlanHelperOutput(String python, Path helper, String command) {
+        Process process = null;
+        try {
+            process = new ProcessBuilder(python, helper.toString(), command)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!process.waitFor(45, TimeUnit.SECONDS)) {
+                throw new BusinessException("AI_AUTH_FAILED", "Local ChatGPT authorization helper timed out");
+            }
+            if (process.exitValue() != 0) {
+                throw new BusinessException("AI_AUTH_FAILED", "Authorize ChatGPT and select a model in local settings");
+            }
+            String value = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (value.isBlank() || value.chars().anyMatch(Character::isWhitespace)) {
+                throw new BusinessException("AI_AUTH_FAILED", "Invalid response from local authorization helper");
+            }
+            return value;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "Local ChatGPT authorization interrupted");
+        } catch (IOException ex) {
+            throw new BusinessException("AI_AUTH_FAILED", "Could not start local ChatGPT authorization helper");
+        } finally {
+            if (process != null) process.destroyForcibly();
+        }
     }
 
     private static Trial reference(Group group, JsonNode task) throws Exception {
