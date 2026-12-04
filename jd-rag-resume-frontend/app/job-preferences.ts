@@ -58,9 +58,12 @@ export const STUDENT_OPTIONS: readonly ChoiceOption[] = [
   { value: "no", label: "已离校", description: "目前没有在校就读" },
 ];
 
-/** Resolves an option label without prototype-chain lookup when reading server-supplied values. */
-export function choiceLabel(options: readonly ChoiceOption[], value: string, fallback = "暂未填写"): string {
-  return options.find((option) => option.value === value)?.label ?? fallback;
+/**
+ * Resolves an option label without prototype-chain lookup when reading server-supplied values.
+ * A value outside the options is shown as unknown, never as "暂未填写": saving sends it back unchanged.
+ */
+export function choiceLabel(options: readonly ChoiceOption[], value: string): string {
+  return options.find((option) => option.value === value)?.label ?? `未知选项（${value}）`;
 }
 
 export function preferencePayload(draft: PreferenceDraft) {

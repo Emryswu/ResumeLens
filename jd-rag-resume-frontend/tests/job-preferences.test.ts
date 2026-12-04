@@ -29,11 +29,25 @@ test("saves explicit availability and normalizes district whitespace", () => {
   });
 });
 
-test("choiceLabel resolves known values and ignores unknown or prototype keys", () => {
+test("choiceLabel resolves known values and shows unknown or prototype keys as unknown", () => {
   assert.equal(choiceLabel(EDUCATION_OPTIONS, "2"), "本科");
   assert.equal(choiceLabel(STUDENT_OPTIONS, "yes"), "在校生");
+  assert.equal(choiceLabel(EDUCATION_OPTIONS, ""), "暂未填写");
+  assert.equal(choiceLabel(STUDENT_OPTIONS, ""), "暂未填写");
   for (const key of ["99", "constructor", "__proto__", "toString", "valueOf"]) {
-    assert.equal(choiceLabel(EDUCATION_OPTIONS, key), "暂未填写", key);
-    assert.equal(choiceLabel(STUDENT_OPTIONS, key), "暂未填写", key);
+    assert.equal(choiceLabel(EDUCATION_OPTIONS, key), `未知选项（${key}）`, key);
+    assert.equal(choiceLabel(STUDENT_OPTIONS, key), `未知选项（${key}）`, key);
   }
+});
+
+test("the label says 暂未填写 only when saving would send null", () => {
+  const draft = toPreferenceDraft({
+    configured: true, availableMonths: null, daysPerWeek: null,
+    earliestStartDate: null, preferredDistrict: null, districtRequired: false,
+    educationLevel: 99, expectedGraduationDate: null, workExperienceYears: null, currentlyStudent: null,
+  });
+  assert.equal(preferencePayload(draft).educationLevel, 99, "an unknown level is saved back as is");
+  assert.notEqual(choiceLabel(EDUCATION_OPTIONS, draft.educationLevel), "暂未填写");
+  assert.equal(preferencePayload(draft).currentlyStudent, null);
+  assert.equal(choiceLabel(STUDENT_OPTIONS, draft.currentlyStudent), "暂未填写");
 });

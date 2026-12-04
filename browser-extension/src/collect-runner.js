@@ -184,6 +184,7 @@
         if (command.mode === "detail") {
           if (!(await takeDailyPage(state))) throw new CollectStop("DAILY_LIMIT");
           await progress(state, "opening");
+          checkCancelled(state);
           const tabId = await browser.openTab(command.sourceUrl, command.conversationId);
           state.tabId = tabId;
           await storage.set(DETAIL_LAST_OPENED_KEY, now());
@@ -216,6 +217,7 @@
         // Best effort: without the hook every page is simply read from the DOM.
         await quietly(() => browser.armApiCapture());
         await progress(state, "opening");
+        checkCancelled(state);
         const tabId = await browser.openTab(search.buildSearchUrl(command), command.conversationId);
         state.tabId = tabId;
         await storage.set(DETAIL_LAST_OPENED_KEY, now());
@@ -242,6 +244,7 @@
           checkCancelled(state);
           if (!(await takeDailyPage(state))) return await finish(state, "DAILY_LIMIT");
           await progress(state, "scrolling", { page });
+          checkCancelled(state);
           snapshot = await browser.readPage(tabId, "scrollAndWait", { previousCount: cardCount, waitMs: SCROLL_WAIT_MS });
           if (snapshot.state.kind === "blocked") throw new CollectStop(snapshot.state.code);
           if (snapshot.state.kind !== "ready" || snapshot.state.cardCount <= cardCount) {
@@ -255,9 +258,10 @@
         // No retries: every stop goes straight back to the caller with what was read so far.
         return await stop(state, reason instanceof CollectStop ? reason.code : "INTERNAL_ERROR");
       } finally {
+        // Listeners are dropped by announce(), right after the result event, not here: removing them
+        // in finally would lose the result whenever an exit forgets to await finish()/stop().
         cancelled.delete(state.taskId);
         running.delete(state.taskId);
-        listeners.delete(state.taskId);
         await quietly(() => browser.disarmApiCapture());
       }
     }
@@ -372,8 +376,10 @@
         pageLog: structuredClone(state.pageLog), pagesRead: state.pagesRead, ...extra });
     }
 
+    /** Sends the final result event, then drops the task's listeners: nothing is emitted after it. */
     function announce(state) {
       emit(state.taskId, { type: "result", task: publicView(state) });
+      listeners.delete(state.taskId);
     }
 
     function emit(taskId, event) {

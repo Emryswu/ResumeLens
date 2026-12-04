@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { appendResumeUploadFields, prepareResumeUploadDraft, resumeFormFrom } from "../app/resume-upload.ts";
 
 test("selecting a PDF clears sample rawText so the backend extracts the uploaded file", () => {
@@ -53,7 +55,16 @@ test("the rawText field is not rendered while a file is attached", async () => {
   const sectionSrc = await readFile(new URL("../app/components/workspace/ResumeLibrarySection.tsx", import.meta.url), "utf8");
   // A file upload takes its text from the server's parser only; the paste box is not even on screen meanwhile.
   assert.match(sectionSrc, /\{!file && <label>简历正文<textarea/);
-  assert.doesNotMatch(sectionSrc, /nextFile\.text\(\)/);
+});
+
+test("no frontend code reads an uploaded file's text in the browser", async () => {
+  // Scan the whole app, not one file: the file picker has already moved once (into use-library-editors.ts).
+  const appDir = fileURLToPath(new URL("../app/", import.meta.url));
+  const sources = (await readdir(appDir, { recursive: true })).filter((name) => /\.tsx?$/.test(name));
+  assert.ok(sources.includes(join("workspace", "use-library-editors.ts")), "the file picker's module is scanned");
+  for (const name of sources) {
+    assert.doesNotMatch(await readFile(join(appDir, name), "utf8"), /\b(?:next)?[Ff]ile\.text\(\)/, name);
+  }
 });
 
 test("list-to-editor form does not invent resume text when rawText is omitted", () => {
