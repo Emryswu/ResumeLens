@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { User } from "../lib/api";
 import { bookmarkKey, parseBookmarks } from "../workspace-bookmarks";
 
 export function useSavedJobs(user: User | null, setError: Dispatch<SetStateAction<string>>) {
-  const [savedJobs, setSavedJobs] = useState<number[]>([]);
+  const [savedJobs, setSavedJobsState] = useState<number[]>([]);
+  const savedJobsRef = useRef(savedJobs);
+  const setSavedJobs = useCallback((next: number[]) => {
+    savedJobsRef.current = next;
+    setSavedJobsState(next);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -12,12 +17,13 @@ export function useSavedJobs(user: User | null, setError: Dispatch<SetStateActio
       catch { setSavedJobs([]); }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [user]);
+  }, [setSavedJobs, user]);
 
   // Side effects stay outside the state updater: React may run an updater twice (StrictMode does).
   const toggleBookmark = useCallback((id: number) => {
     if (!user) return;
-    const next = savedJobs.includes(id) ? savedJobs.filter((item) => item !== id) : [...savedJobs, id];
+    const current = savedJobsRef.current;
+    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
     try {
       localStorage.setItem(bookmarkKey(user.id), JSON.stringify(next));
     } catch {
@@ -25,7 +31,7 @@ export function useSavedJobs(user: User | null, setError: Dispatch<SetStateActio
       return;
     }
     setSavedJobs(next);
-  }, [savedJobs, setError, user]);
+  }, [setError, setSavedJobs, user]);
 
   return { savedJobs, setSavedJobs, toggleBookmark };
 }

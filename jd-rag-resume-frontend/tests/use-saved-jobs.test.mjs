@@ -9,11 +9,11 @@ import ts from "typescript";
 // useSavedJobs mounted under StrictMode, which runs state updaters twice: a write inside one would show up twice.
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
-const writes: string[] = [];
+const writes = [];
 let storageFails = false;
 const storage = {
   getItem: () => "[1]",
-  setItem: (_key: string, value: string) => {
+  setItem: (_key, value) => {
     if (storageFails) throw new Error("quota");
     writes.push(value);
   },
@@ -37,29 +37,33 @@ async function loadHook() {
 const useSavedJobs = await loadHook();
 
 test("toggling a bookmark writes storage once and reports a storage failure once", async () => {
-  const errors: string[] = [];
+  const errors = [];
   const user = { id: 7 }; // stable, like the signed-in user object: the hook reloads storage when it changes
-  let hook: { savedJobs: number[]; toggleBookmark: (id: number) => void } | undefined;
+  let hook;
   function Probe() {
-    hook = useSavedJobs(user, (message: string) => { errors.push(message); });
+    hook = useSavedJobs(user, (message) => { errors.push(message); });
     return null;
   }
   const reactRoot = createRoot(document.createElement("div"));
   await act(async () => { reactRoot.render(createElement(StrictMode, null, createElement(Probe))); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  assert.deepEqual(hook!.savedJobs, [1]);
+  assert.deepEqual(hook.savedJobs, [1]);
 
-  await act(async () => { hook!.toggleBookmark(2); });
+  await act(async () => { hook.toggleBookmark(2); });
   assert.deepEqual(writes, ["[1,2]"]);
-  assert.deepEqual(hook!.savedJobs, [1, 2]);
+  assert.deepEqual(hook.savedJobs, [1, 2]);
 
-  await act(async () => { hook!.toggleBookmark(1); });
+  await act(async () => { hook.toggleBookmark(1); });
   assert.deepEqual(writes, ["[1,2]", "[2]"]);
-  assert.deepEqual(hook!.savedJobs, [2]);
+  assert.deepEqual(hook.savedJobs, [2]);
+
+  await act(async () => { hook.toggleBookmark(4); hook.toggleBookmark(5); });
+  assert.deepEqual(writes.slice(-2), ["[2,4]", "[2,4,5]"]);
+  assert.deepEqual(hook.savedJobs, [2, 4, 5]);
 
   storageFails = true;
-  await act(async () => { hook!.toggleBookmark(3); });
+  await act(async () => { hook.toggleBookmark(3); });
   assert.deepEqual(errors, ["浏览器无法保存收藏，请检查存储权限后重试"]);
-  assert.deepEqual(hook!.savedJobs, [2], "a failed write leaves the bookmarks as they were");
+  assert.deepEqual(hook.savedJobs, [2, 4, 5], "a failed write leaves the bookmarks as they were");
   await act(async () => reactRoot.unmount());
 });
