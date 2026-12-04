@@ -63,7 +63,10 @@ test("报告页文案：第二人称、无 MATCH REVIEW 眉标、不暗示证据
     "components/MatchReport.tsx",
     ...readdirSync(join(appDir, "components/report")).map((name) => `components/report/${name}`),
   ];
-  for (const file of [...reportFiles, "workspace/page.tsx", "resumes/[id]/page.tsx", "preview-evidence.ts"]) {
+  // Every source file, not a list: the report's JSX has already moved out of workspace/page.tsx once.
+  const appSources = readdirSync(appDir, { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name));
+  assert.ok(appSources.includes(join("components", "workspace", "MatchReportSection.tsx")), "the workspace report section is scanned");
+  for (const file of appSources) {
     assert.doesNotMatch(readFileSync(join(appDir, file), "utf8"), /候选人/, file);
   }
   for (const file of reportFiles) {
