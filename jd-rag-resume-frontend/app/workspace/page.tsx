@@ -88,7 +88,7 @@ export default function Home() {
     setError(message);
   }, []);
 
-  const { savedJobs, setSavedJobs, toggleBookmark } = useSavedJobs(user, setError);
+  const { savedJobs, clearSavedJobs, toggleBookmark } = useSavedJobs(user, setError);
 
   const historyLib = useHistoryLibrary({
     savedJobs,
@@ -215,7 +215,7 @@ export default function Home() {
     setToken("");
     setUser(null);
     setAiStatus(null);
-    setSavedJobs([]);
+    clearSavedJobs();
     setFetchingReport(false);
     setAnalysis(null);
     setResumes([]);

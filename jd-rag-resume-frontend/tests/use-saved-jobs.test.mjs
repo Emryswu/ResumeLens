@@ -11,11 +11,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
 const writes = [];
 let storageFails = false;
+// null: every key reads "[1]" and writes are only recorded. A Map: a real per-account store.
+let stored = null;
 const storage = {
-  getItem: () => "[1]",
-  setItem: (_key, value) => {
+  getItem: (key) => (stored ? stored.get(key) ?? null : "[1]"),
+  setItem: (key, value) => {
     if (storageFails) throw new Error("quota");
     writes.push(value);
+    stored?.set(key, value);
   },
 };
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -66,4 +69,36 @@ test("toggling a bookmark writes storage once and reports a storage failure once
   assert.deepEqual(errors, ["浏览器无法保存收藏，请检查存储权限后重试"]);
   assert.deepEqual(hook.savedJobs, [2, 4, 5], "a failed write leaves the bookmarks as they were");
   await act(async () => reactRoot.unmount());
+});
+
+test("right after an account switch a bookmark goes to the new account's saved list, not the previous one's", async () => {
+  stored = new Map([["resumelens:bookmarks:7", "[1]"], ["resumelens:bookmarks:8", "[9]"]]);
+  storageFails = false;
+  const errors = [];
+  let user = { id: 7 };
+  let hook;
+  function Probe() {
+    hook = useSavedJobs(user, (message) => { errors.push(message); });
+    return null;
+  }
+  const reactRoot = createRoot(document.createElement("div"));
+  const render = () => reactRoot.render(createElement(StrictMode, null, createElement(Probe)));
+  await act(async () => { render(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  assert.deepEqual(hook.savedJobs, [1]);
+
+  // Switch accounts and bookmark before the new account's list has been read back from storage.
+  user = { id: 8 };
+  await act(async () => { render(); });
+  assert.deepEqual(hook.savedJobs, [], "the previous account's bookmarks are not shown as the new account's");
+  await act(async () => { hook.toggleBookmark(3); });
+  assert.equal(stored.get("resumelens:bookmarks:8"), "[9,3]");
+  assert.equal(stored.get("resumelens:bookmarks:7"), "[1]");
+  assert.deepEqual(hook.savedJobs, [9, 3]);
+
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  assert.deepEqual(hook.savedJobs, [9, 3]);
+  assert.deepEqual(errors, []);
+  await act(async () => reactRoot.unmount());
+  stored = null;
 });
