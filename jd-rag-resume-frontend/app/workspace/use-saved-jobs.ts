@@ -14,19 +14,18 @@ export function useSavedJobs(user: User | null, setError: Dispatch<SetStateActio
     return () => window.clearTimeout(timer);
   }, [user]);
 
+  // Side effects stay outside the state updater: React may run an updater twice (StrictMode does).
   const toggleBookmark = useCallback((id: number) => {
     if (!user) return;
-    setSavedJobs((current) => {
-      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
-      try {
-        localStorage.setItem(bookmarkKey(user.id), JSON.stringify(next));
-        return next;
-      } catch {
-        setError("浏览器无法保存收藏，请检查存储权限后重试");
-        return current;
-      }
-    });
-  }, [setError, user]);
+    const next = savedJobs.includes(id) ? savedJobs.filter((item) => item !== id) : [...savedJobs, id];
+    try {
+      localStorage.setItem(bookmarkKey(user.id), JSON.stringify(next));
+    } catch {
+      setError("浏览器无法保存收藏，请检查存储权限后重试");
+      return;
+    }
+    setSavedJobs(next);
+  }, [savedJobs, setError, user]);
 
   return { savedJobs, setSavedJobs, toggleBookmark };
 }
