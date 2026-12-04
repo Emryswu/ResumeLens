@@ -532,3 +532,66 @@ test("however a task ends, its last event is the one result", async () => {
     assert.equal(events.at(-1).task.status, task.status, reason);
   }
 });
+
+/** Daily-budget storage whose write for today's count waits until the test releases it. */
+function heldBudget() {
+  const daily = memoryStorage();
+  const set = daily.set;
+  const held = { release: null, writes: 0 };
+  daily.set = async (key, value) => {
+    held.writes += 1;
+    await new Promise((resolve) => { held.release = resolve; });
+    return set(key, value);
+  };
+  return { daily, held };
+}
+
+test("cancelling while a page is taken from the daily budget opens no BOSS tab", async () => {
+  const { daily, held } = heldBudget();
+  const browser = fakeBrowser({ steps: [ready(["a"])] });
+  const { runner } = setup({ daily, browser });
+  await runner.start(COMMAND);
+  await waitUntil(() => held.release);
+  await runner.cancel(COMMAND.taskId);
+  held.release();
+  await runner.whenSettled(COMMAND.taskId);
+
+  assert.equal((await runner.status(COMMAND.taskId)).stopReason, "USER_CANCELLED");
+  assert.equal(browser.calls.some(([name]) => name === "open"), false);
+});
+
+test("cancelling while the next page is taken from the budget does not scroll to it", async () => {
+  const { daily, held } = heldBudget();
+  const browser = fakeBrowser({ steps: [ready(["a"]), ready(["a", "b"])] });
+  const { runner } = setup({ daily, browser });
+  await runner.start(COMMAND);
+  await waitUntil(() => held.release);
+  held.release();
+  held.release = null;
+  await waitUntil(() => held.release);
+  assert.equal(held.writes, 2, "the second page's budget write is the one held");
+  await runner.cancel(COMMAND.taskId);
+  held.release();
+  await runner.whenSettled(COMMAND.taskId);
+
+  const task = await runner.status(COMMAND.taskId);
+  assert.equal(task.stopReason, "USER_CANCELLED");
+  assert.deepEqual(task.jobs.map((item) => item.sourceJobId), ["a"]);
+  assert.equal(browser.calls.some(([name]) => name === "scrollAndWait"), false);
+});
+
+test("cancelling while a detail page is taken from the budget opens nothing", async () => {
+  const { daily, held } = heldBudget();
+  const sourceUrl = "https://www.zhipin.com/job_detail/abc123.html";
+  const browser = fakeBrowser({ loadedUrl: sourceUrl });
+  const { runner } = setup({ daily, browser });
+  const command = { taskId: "detail_1", mode: "detail", jobId: 17, sourceJobId: "abc123", sourceUrl };
+  await runner.start(command);
+  await waitUntil(() => held.release);
+  await runner.cancel(command.taskId);
+  held.release();
+  await runner.whenSettled(command.taskId);
+
+  assert.equal((await runner.status(command.taskId)).stopReason, "USER_CANCELLED");
+  assert.equal(browser.calls.some(([name]) => name === "open"), false);
+});

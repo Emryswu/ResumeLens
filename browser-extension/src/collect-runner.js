@@ -184,6 +184,7 @@
         if (command.mode === "detail") {
           if (!(await takeDailyPage(state))) throw new CollectStop("DAILY_LIMIT");
           await progress(state, "opening");
+          checkCancelled(state);
           const tabId = await browser.openTab(command.sourceUrl, command.conversationId);
           state.tabId = tabId;
           await storage.set(DETAIL_LAST_OPENED_KEY, now());
@@ -216,6 +217,7 @@
         // Best effort: without the hook every page is simply read from the DOM.
         await quietly(() => browser.armApiCapture());
         await progress(state, "opening");
+        checkCancelled(state);
         const tabId = await browser.openTab(search.buildSearchUrl(command), command.conversationId);
         state.tabId = tabId;
         await storage.set(DETAIL_LAST_OPENED_KEY, now());
@@ -242,6 +244,7 @@
           checkCancelled(state);
           if (!(await takeDailyPage(state))) return await finish(state, "DAILY_LIMIT");
           await progress(state, "scrolling", { page });
+          checkCancelled(state);
           snapshot = await browser.readPage(tabId, "scrollAndWait", { previousCount: cardCount, waitMs: SCROLL_WAIT_MS });
           if (snapshot.state.kind === "blocked") throw new CollectStop(snapshot.state.code);
           if (snapshot.state.kind !== "ready" || snapshot.state.cardCount <= cardCount) {
