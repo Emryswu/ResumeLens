@@ -255,9 +255,10 @@
         // No retries: every stop goes straight back to the caller with what was read so far.
         return await stop(state, reason instanceof CollectStop ? reason.code : "INTERNAL_ERROR");
       } finally {
+        // Listeners are dropped by announce(), right after the result event, not here: removing them
+        // in finally would lose the result whenever an exit forgets to await finish()/stop().
         cancelled.delete(state.taskId);
         running.delete(state.taskId);
-        listeners.delete(state.taskId);
         await quietly(() => browser.disarmApiCapture());
       }
     }
@@ -372,8 +373,10 @@
         pageLog: structuredClone(state.pageLog), pagesRead: state.pagesRead, ...extra });
     }
 
+    /** Sends the final result event, then drops the task's listeners: nothing is emitted after it. */
     function announce(state) {
       emit(state.taskId, { type: "result", task: publicView(state) });
+      listeners.delete(state.taskId);
     }
 
     function emit(taskId, event) {
