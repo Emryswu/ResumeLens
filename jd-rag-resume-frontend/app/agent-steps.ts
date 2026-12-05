@@ -200,15 +200,17 @@ export function formatDuration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-const ARGUMENT_TEXT: Record<string, (value: unknown) => string> = Object.assign(
-  Object.create(null) as Record<string, (value: unknown) => string>, {
-  resumeId: (value) => `简历 #${String(value)}`,
-  jobId: (value) => `职位 #${String(value)}`,
-  limit: (value) => `前 ${String(value)} 个`,
-  keyword: (value) => `关键词「${String(value)}」`,
-  city: (value) => String(value),
-  maxPages: (value) => `最多 ${String(value)} 页`,
-  page: (value) => `第 ${Number(value) + 1} 页`,
+type ArgumentFormatter = (value: unknown) => string;
+
+const ARGUMENT_TEXT: Record<string, ArgumentFormatter> = Object.assign(
+  Object.create(null) as Record<string, ArgumentFormatter>, {
+  resumeId: (value: unknown) => `简历 #${String(value)}`,
+  jobId: (value: unknown) => `职位 #${String(value)}`,
+  limit: (value: unknown) => `前 ${String(value)} 个`,
+  keyword: (value: unknown) => `关键词「${String(value)}」`,
+  city: (value: unknown) => String(value),
+  maxPages: (value: unknown) => `最多 ${String(value)} 页`,
+  page: (value: unknown) => `第 ${Number(value) + 1} 页`,
 });
 
 /** A short Chinese reading of the arguments; unknown keys are kept as key=value. */
@@ -229,10 +231,12 @@ export function describeArguments(raw: string): string {
 
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
+type OutcomeFormatter = (facts: Record<string, unknown>) => string | null;
+
 /** One line per tool that reports facts, built only from those server-sent fields. */
-const OUTCOME_TEXT: Record<string, (facts: Record<string, unknown>) => string | null> = Object.assign(
-  Object.create(null) as Record<string, (facts: Record<string, unknown>) => string | null>, {
-  collect_boss_jobs: (facts) => {
+const OUTCOME_TEXT: Record<string, OutcomeFormatter> = Object.assign(
+  Object.create(null) as Record<string, OutcomeFormatter>, {
+  collect_boss_jobs: (facts: Record<string, unknown>) => {
     const pages = count(facts.pagesRead);
     const created = count(facts.created);
     const existing = count(facts.alreadyInLibrary);

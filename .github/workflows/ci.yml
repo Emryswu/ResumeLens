@@ -189,6 +189,10 @@ jobs:
         working-directory: jd-rag-resume-frontend
         run: npm run lint
 
+      - name: 类型检查
+        working-directory: jd-rag-resume-frontend
+        run: npm run typecheck
+
       # npm test 内部串联了 vinext build，构建失败会一并暴露
       - name: 测试（含生产构建）
         working-directory: jd-rag-resume-frontend

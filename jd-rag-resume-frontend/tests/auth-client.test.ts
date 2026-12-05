@@ -13,6 +13,7 @@ import {
   logoutSession,
   refreshSession,
   setAccessToken,
+  type AuthResponse,
   visibleApiErrorMessage,
 } from "../app/lib/api.ts";
 import {
@@ -357,8 +358,8 @@ test("a failed refresh reports an expired session rather than an account switch"
   await assert.rejects(
     () => apiRequest("/api/protected"),
     (reason) => reason instanceof ApiError
-      && reason.code === "UNAUTHORIZED"
-      && reason.code !== AUTH_SESSION_CHANGED_CODE,
+      && reason.code !== AUTH_SESSION_CHANGED_CODE
+      && reason.code === "UNAUTHORIZED",
   );
 
   assert.deepEqual(calls, [

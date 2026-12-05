@@ -122,7 +122,7 @@ test("openPrintableReport keeps popup handle and severs opener", () => {
     if (originalWindow) {
       Object.defineProperty(globalThis, "window", originalWindow);
     } else {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window;
+      Reflect.deleteProperty(globalThis, "window");
     }
   }
 

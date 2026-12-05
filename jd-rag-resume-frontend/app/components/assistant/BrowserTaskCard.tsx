@@ -6,14 +6,16 @@ import type { AgentBrowserTask, BrowserTaskOutcome, BrowserTaskProgress } from "
 import { collectionLog, type CollectionActivity } from "../../collection-log";
 import type { AgentTurn } from "../../agent-stream";
 
-const PHASES: Record<string, (progress: BrowserTaskProgress) => string> = Object.assign(
-  Object.create(null) as Record<string, (progress: BrowserTaskProgress) => string>, {
+type PhaseFormatter = (progress: BrowserTaskProgress) => string;
+
+const PHASES: Record<string, PhaseFormatter> = Object.assign(
+  Object.create(null) as Record<string, PhaseFormatter>, {
   connecting: () => "正在连接独立浏览器",
   opening: () => "正在打开 BOSS 搜索页",
-  reading: (progress) => `正在读取第 ${progress.page ?? 1} 页`,
-  waiting: (progress) => `随机等待几秒后读第 ${progress.page ?? 2} 页`,
-  scrolling: (progress) => `正在加载第 ${progress.page ?? 2} 页`,
-  read: (progress) => `已读完第 ${progress.page ?? 1} 页`,
+  reading: (progress: BrowserTaskProgress) => `正在读取第 ${progress.page ?? 1} 页`,
+  waiting: (progress: BrowserTaskProgress) => `随机等待几秒后读第 ${progress.page ?? 2} 页`,
+  scrolling: (progress: BrowserTaskProgress) => `正在加载第 ${progress.page ?? 2} 页`,
+  read: (progress: BrowserTaskProgress) => `已读完第 ${progress.page ?? 1} 页`,
   verifying: () => "正在核实完整职位描述",
 });
 

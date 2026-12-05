@@ -1,7 +1,7 @@
 /** Pure helpers behind the 分析记录 page, kept apart so they can be tested without rendering. */
 import type { Analysis } from "./lib/api";
 
-type Record = Pick<Analysis, "id" | "status" | "matchScore" | "createdAt" | "jobDescriptionId" | "jobTitle">;
+type HistoryRecord = Pick<Analysis, "id" | "status" | "matchScore" | "createdAt" | "jobDescriptionId" | "jobTitle">;
 
 export type TimeRange = "all" | "7d" | "30d";
 export const TIME_RANGES: { value: TimeRange; label: string }[] = [
@@ -23,7 +23,7 @@ function completedScore(item: Pick<Analysis, "status" | "matchScore">) {
 }
 
 /** The records the table shows for the chosen time range and the 仅看已收藏岗位 switch. */
-export function filterHistory<T extends Record>(items: T[], filter: { range: TimeRange; savedOnly: boolean; savedJobs: number[]; now: number }): T[] {
+export function filterHistory<T extends HistoryRecord>(items: T[], filter: { range: TimeRange; savedOnly: boolean; savedJobs: number[]; now: number }): T[] {
   const since = filter.range === "all" ? null : filter.now - RANGE_DAYS[filter.range] * 86400000;
   return items.filter((item) => {
     if (filter.savedOnly && !filter.savedJobs.includes(item.jobDescriptionId)) return false;
@@ -37,9 +37,9 @@ export function filterHistory<T extends Record>(items: T[], filter: { range: Tim
  * The four numbers above the table. The total comes from the server; the others can only use the records already
  * loaded, so `partial` says when they do not cover everything and the page has to say so.
  */
-export function historyStats(items: Record[], total: number) {
+export function historyStats(items: HistoryRecord[], total: number) {
   const scores = items.map(completedScore).filter((value): value is number => value != null);
-  const latest = items.reduce<Record | null>((best, item) => {
+  const latest = items.reduce<HistoryRecord | null>((best, item) => {
     const time = stamp(item);
     if (time == null) return best;
     const bestTime = best ? stamp(best) : null;
