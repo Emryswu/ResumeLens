@@ -313,6 +313,41 @@ class JobSearchWorkflowTests {
         assertEquals(JobSearchWorkflow.MAX_VERIFICATIONS, verifications.get());
     }
 
+    /** Providers may restart call numbering on every reply; the budget must still count each call. */
+    @Test
+    void verificationBudgetHoldsWhenTheProviderReusesTheSameCallIdEveryReply() throws Exception {
+        var properties = new AgentProperties();
+        properties.setMaxSteps(10);
+        properties.setMaxPlanningSteps(10);
+        AtomicInteger verifications = new AtomicInteger();
+        DeferrableTool verifier = new DeferrableTool() {
+            public String name() { return "verify_boss_job"; }
+            public String description() { return "test"; }
+            public ToolSchema parameters() { return ToolSchema.object().integer("jobId", "job", true, 1, Long.MAX_VALUE); }
+            public Begin begin(JsonNode arguments, AgentToolContext context) {
+                verifications.incrementAndGet();
+                return new Done(Map.of("jobId", arguments.path("jobId").asLong(), "captureDepth", "FULL", "verificationStatus", "SAVED_FULL"));
+            }
+            public Object resume(JsonNode arguments, JsonNode report, AgentToolContext context) { return Map.of(); }
+        };
+        AgentModel model = (system, transcript, tools, timeout) -> {
+            long results = transcript.stream().filter(m -> AgentMessage.TOOL.equals(m.role())).count();
+            if (results == 7) return AgentModel.Reply.answer("已核实 5 个，其余待核实");
+            return AgentModel.Reply.call(AgentMessage.ToolCall.of("call_0", "verify_boss_job",
+                    "{\"jobId\":" + (results + 1) + "}"));
+        };
+        var loop = new AgentLoop(model, new AgentToolRegistry(List.of(verifier)), mapper, properties,
+                System::currentTimeMillis);
+        var result = loop.run(new TranscriptPolicy(properties).normalize(List.of(AgentMessage.user("找深圳实习")), null),
+                null, new AgentToolContext(new AppUser()), (name, data) -> {}, () -> false);
+        assertEquals(AgentLoop.State.COMPLETED, result.state());
+        assertEquals(JobSearchWorkflow.MAX_VERIFICATIONS, verifications.get());
+        var ids = result.transcript().stream().filter(AgentMessage::hasToolCalls)
+                .flatMap(m -> m.toolCalls().stream()).map(AgentMessage.ToolCall::id).toList();
+        assertEquals(ids.size(), new java.util.HashSet<>(ids).size(), "every call id in the transcript is unique");
+        ids.forEach(id -> assertTrue(id.length() <= AgentMessage.MAX_TOOL_CALL_ID_CHARS, id));
+    }
+
     @Test
     void agentLoopPreflightErrorsNeverStartBrowserOrSpendDailyPages() throws Exception {
         var properties = new AgentProperties();
