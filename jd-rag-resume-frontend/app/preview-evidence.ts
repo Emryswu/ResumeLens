@@ -1,15 +1,9 @@
-export const PREVIEW_EVIDENCE = [
+const PREVIEW_EVIDENCE = [
   { index: 0, section: "技能", sim: 0.78, text: "熟练掌握 Java、Spring Boot、MySQL、JWT 与 REST API 开发；有权限体系与全局异常处理实践。", boost: "Java, Spring Boot" },
   { index: 1, section: "项目", sim: 0.71, text: "负责简历匹配系统中的 RAG 模块：文本分块、本地 Embedding、Top-K 召回与证据拼装。", boost: "RAG, Embedding" },
   { index: 2, section: "工作经历", sim: 0.63, text: "维护招聘业务服务，设计简历/职位表结构，完成用户数据隔离与 JWT 鉴权。", boost: "MySQL" },
   { index: 5, section: "其他", sim: 0.21, text: "兴趣爱好：篮球、摄影。与岗位核心要求相关度较低。", boost: "" },
 ];
-
-export const PREVIEW_STRENGTHS: Record<number, string> = {
-  0: "Java / Spring Boot / MySQL 与 JD 对齐",
-  1: "有 RAG 检索链路落地经验",
-  2: "熟悉 JWT 与数据隔离",
-};
 
 const PREVIEW_ASPECTS: Record<number, string> = {
   0: "Java 后端",

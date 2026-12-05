@@ -123,12 +123,31 @@ class JobDescriptionServiceListingTests {
         ReflectionTestUtils.setField(user, "id", 1L);
         JobDescriptionRepository jobs = proxy(JobDescriptionRepository.class, (ignored, method, args) -> switch (method.getName()) {
             case "findByUserIdAndSourcePlatformAndSourceJobId" -> Optional.ofNullable(store.get((String) args[2]));
+            case "findByUserIdAndSourcePlatformAndSourceJobIdIn" -> {
+                @SuppressWarnings("unchecked")
+                var sourceIds = (java.util.Collection<String>) args[2];
+                yield sourceIds.stream()
+                        .map(store::get)
+                        .filter(java.util.Objects::nonNull)
+                        .toList();
+            }
             case "countByUserId" -> (long) store.size();
             case "save" -> {
                 JobDescription job = (JobDescription) args[0];
                 if (job.getId() == null) ReflectionTestUtils.setField(job, "id", ids.incrementAndGet());
                 store.put(job.getSourceJobId(), job);
                 yield job;
+            }
+            case "saveAll" -> {
+                @SuppressWarnings("unchecked")
+                Iterable<JobDescription> batch = (Iterable<JobDescription>) args[0];
+                List<JobDescription> savedList = new java.util.ArrayList<>();
+                for (JobDescription job : batch) {
+                    if (job.getId() == null) ReflectionTestUtils.setField(job, "id", ids.incrementAndGet());
+                    store.put(job.getSourceJobId(), job);
+                    savedList.add(job);
+                }
+                yield savedList;
             }
             case "toString" -> "JobDescriptionRepositoryListingDouble";
             default -> throw new UnsupportedOperationException(method.getName());

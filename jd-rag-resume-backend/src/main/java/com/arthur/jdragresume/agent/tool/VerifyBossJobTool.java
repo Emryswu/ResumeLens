@@ -1,12 +1,14 @@
 package com.arthur.jdragresume.agent.tool;
 
 import com.arthur.jdragresume.agent.JdFreshness;
+import com.arthur.jdragresume.agent.VerifyPriority;
 import com.arthur.jdragresume.dto.job.JobCaptureRequest;
 import com.arthur.jdragresume.dto.job.JobCaptureResponse;
 import com.arthur.jdragresume.dto.job.JobDescriptionResponse;
 import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.exception.ResourceNotFoundException;
 import com.arthur.jdragresume.exception.ToolNotStartedException;
+import com.arthur.jdragresume.service.JobAvailabilityMatcher;
 import com.arthur.jdragresume.service.JobDescriptionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
@@ -98,10 +100,17 @@ public class VerifyBossJobTool implements DeferrableTool {
     }
 
     private static Done alreadyFullResult(JobDescriptionResponse job) {
-        return new Done(Map.of("jobId", job.id(), "captureDepth", "FULL",
-                "alreadyVerified", true, "verificationStatus", "ALREADY_FULL",
-                "verifiedAt", job.fullVerifiedAt().toString(),
-                "next", "调用 get_job 读取完整正文并核实硬性条件"));
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("jobId", job.id());
+        if (job.location() != null) {
+            result.put("location", job.location());
+        }
+        result.put("captureDepth", "FULL");
+        result.put("alreadyVerified", true);
+        result.put("verificationStatus", "ALREADY_FULL");
+        result.put("verifiedAt", job.fullVerifiedAt().toString());
+        result.put("next", "调用 get_job 读取完整正文并核实硬性条件");
+        return new Done(result);
     }
 
     @Override
@@ -153,10 +162,11 @@ public class VerifyBossJobTool implements DeferrableTool {
         if (description.length() < 60 || description.contains("BOSS 搜索列表摘要")) {
             throw invalidReport();
         }
+        String location = resolveLocation(existing.location(), optionalText(item, "location", 80));
         JobCaptureResponse captured = jobs.capture(new JobCaptureRequest(
                 requiredText(item, "title", 160),
                 requiredText(item, "companyName", 120),
-                optionalText(item, "location", 80),
+                location,
                 optionalText(item, "employmentType", 60),
                 description,
                 optionalText(item, "requirements", 20_000),
@@ -167,12 +177,98 @@ public class VerifyBossJobTool implements DeferrableTool {
         }
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("jobId", captured.job().id());
+        if (captured.job().location() != null) {
+            result.put("location", captured.job().location());
+        }
         result.put("captureDepth", "FULL");
         result.put("verificationStatus", "SAVED_FULL");
         result.put("verifiedAt", String.valueOf(captured.job().fullVerifiedAt()));
         result.put("contentChanged", captured.contentChanged());
         result.put("next", "调用 get_job 查看完整 JD，对照简历逐项核实门槛；未写明的条件保持未知");
         return result;
+    }
+
+    /**
+     * BOSS detail pages frequently expose a street/district address without the city name; preserve the
+     * existing city prefix when the stored listing already had one so city matching keeps working.
+     */
+    static String resolveLocation(String existingLocation, String detailLocation) {
+        String existingTrimmed = trimToNull(existingLocation);
+        String detailTrimmed = trimToNull(detailLocation);
+        if (detailTrimmed == null) {
+            return existingTrimmed;
+        }
+        String existingCity = VerifyPriority.city(existingTrimmed);
+        if (existingCity == null) {
+            return detailTrimmed;
+        }
+        if (detailTrimmed.equals(existingCity) || detailTrimmed.equals(existingCity + "市")) {
+            return existingTrimmed;
+        }
+        String detailCity = VerifyPriority.city(detailTrimmed);
+        if (detailCity != null && !matchesExistingSubPlace(existingTrimmed, existingCity, detailCity)) {
+            return detailTrimmed;
+        }
+        String rest = detailTrimmed.startsWith(existingCity)
+                ? detailTrimmed.substring(existingCity.length())
+                : detailTrimmed;
+        rest = rest.replaceFirst("^[·・•\\s]+", "");
+        if (rest.isEmpty()) {
+            return existingTrimmed;
+        }
+        String normalized = existingCity + "·" + rest;
+        return normalized.length() <= 80 ? normalized : normalized.substring(0, 80);
+    }
+
+    private static boolean matchesExistingSubPlace(String existingLocation, String existingCity, String candidateHead) {
+        if (candidateHead.equals(existingCity)) {
+            return false;
+        }
+        String candidateCore = stripSubPlaceSuffix(candidateHead);
+        String[] parts = existingLocation.split("[·・•\\s]+");
+        for (int i = 1; i < parts.length; i++) {
+            if (sameSubPlace(parts[i], candidateHead, candidateCore)) {
+                return true;
+            }
+        }
+        if (parts.length == 1 && existingLocation.contains("市")) {
+            String tail = existingLocation.substring(existingLocation.indexOf('市') + 1);
+            if (sameSubPlace(tail, candidateHead, candidateCore)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean sameSubPlace(String existingPart, String candidateHead, String candidateCore) {
+        String compact = JobAvailabilityMatcher.compactPlace(existingPart);
+        if (compact.isEmpty()) {
+            return false;
+        }
+        if (compact.equals(candidateHead)) {
+            return true;
+        }
+        String existingCore = stripSubPlaceSuffix(compact);
+        return !existingCore.isEmpty() && existingCore.equals(candidateCore);
+    }
+
+    private static String stripSubPlaceSuffix(String place) {
+        if (place == null || place.isBlank()) {
+            return "";
+        }
+        String trimmed = place.trim();
+        for (String suffix : new String[]{"新区", "区", "县"}) {
+            if (trimmed.endsWith(suffix) && trimmed.length() - suffix.length() >= 2) {
+                return trimmed.substring(0, trimmed.length() - suffix.length());
+            }
+        }
+        return trimmed;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static void requireBoss(JobDescriptionResponse job) {

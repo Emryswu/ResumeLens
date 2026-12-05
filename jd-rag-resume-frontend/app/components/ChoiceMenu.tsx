@@ -45,7 +45,8 @@ export function ChoiceMenu<T extends string>({ label, value, options, disabled, 
   }, [expanded]);
 
   function show() {
-    setActiveIndex(options.findIndex((option) => option.value === value));
+    const index = options.findIndex((option) => option.value === value);
+    setActiveIndex(index >= 0 ? index : 0);
     setOpen(true);
   }
 
@@ -66,13 +67,20 @@ export function ChoiceMenu<T extends string>({ label, value, options, disabled, 
       close();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
+      if (options.length === 0) return;
+      setActiveIndex((index) => {
+        const current = index >= 0 && index < options.length ? index : 0;
+        return (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      });
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
+      if (options.length === 0) return;
       setActiveIndex(event.key === "Home" ? 0 : options.length - 1);
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      choose(options[activeIndex].value);
+      const selected = options[activeIndex];
+      if (selected) choose(selected.value);
+      else close();
     } else if (event.key === "Tab") {
       const next = event.shiftKey ? null : extraRef.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)");
       if (next) {

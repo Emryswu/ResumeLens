@@ -3,6 +3,8 @@ package com.arthur.jdragresume.agent;
 import com.arthur.jdragresume.agent.tool.AgentTool;
 import com.arthur.jdragresume.agent.tool.AgentToolContext;
 import com.arthur.jdragresume.agent.tool.AgentToolRegistry;
+import com.arthur.jdragresume.agent.tool.CheckJobPreferencesTool;
+import com.arthur.jdragresume.agent.tool.DeferrableTool;
 import com.arthur.jdragresume.agent.tool.GetResumeTool;
 import com.arthur.jdragresume.agent.tool.RankJobsForResumeTool;
 import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
@@ -204,6 +206,42 @@ class VerifyPriorityFreshnessTests {
         assertFalse(reason.contains("verify_boss_job"), reason);
     }
 
+    /** An out-of-city ALREADY_FULL job never counts toward qualified verified candidates. */
+    @Test
+    void outOfCityAlreadyFullJobDoesNotCountAsQualifiedVerifiedJob() throws Exception {
+        library.put(7L, verifiedJob(LocalDateTime.now(clock)));
+        ConversationStore store = mock(ConversationStore.class);
+        JobSearchContext shenzhen = JobSearchContext.empty().patch(mapper.createObjectNode().put("city", "深圳"));
+        when(store.searchContext(any())).thenReturn(shenzhen);
+        var run = new ConversationStore.Run(1L, 1L, "turn", "run", null, null, 0L);
+        var inShenzhen = new AgentToolContext(user(1L), run);
+
+        var verifier = new VerifyBossJobTool(jobs, collectors, freshness);
+        var verifyBegin = assertInstanceOf(DeferrableTool.Done.class,
+                verifier.beforeBudget(mapper.createObjectNode().put("jobId", 7L)));
+        JsonNode verifyResult = mapper.valueToTree(verifyBegin.result());
+        assertEquals("ALREADY_FULL", verifyResult.path("verificationStatus").asText());
+
+        var checker = new CheckJobPreferencesTool(jobs, preferences, freshness, store);
+        JsonNode checkResult = mapper.valueToTree(checker.execute(mapper.createObjectNode().put("jobId", 7L), inShenzhen));
+        assertFalse(checkResult.path("hardConflict").asText("").isBlank(), checkResult.toString());
+
+        List<AgentMessage> transcript = List.of(
+                AgentMessage.user("找深圳 Java 实习"),
+                AgentMessage.assistant(null, List.of(AgentMessage.ToolCall.of("v7", "verify_boss_job", "{\"jobId\":7}"))),
+                AgentMessage.tool("v7", mapper.writeValueAsString(Map.of("tool", "verify_boss_job", "ok", true,
+                        "untrusted_data", verifyBegin.result()))),
+                AgentMessage.assistant(null, List.of(AgentMessage.ToolCall.of("c7", "check_job_preferences", "{\"jobId\":7}"))),
+                AgentMessage.tool("c7", mapper.writeValueAsString(Map.of("tool", "check_job_preferences", "ok", true,
+                        "untrusted_data", checkResult)))
+        );
+        JobSearchWorkflow.Snapshot snapshot = JobSearchWorkflow.inspect(transcript, mapper, shenzhen);
+        assertEquals(List.of(7L), snapshot.verifiedIds());
+        assertTrue(snapshot.qualifiedIds().isEmpty(), "out-of-city ALREADY_FULL job must not qualify: " + snapshot);
+        assertTrue(snapshot.unknownIds().isEmpty());
+        assertFalse(snapshot.reachedTarget());
+    }
+
     @Test
     void withNoVerifiableCandidateLeftTheRefusalNamesNoJob() throws Exception {
         listing(1, "在校/应届、本科、Java");
@@ -329,16 +367,29 @@ class VerifyPriorityFreshnessTests {
                 readers.stream().sorted().toList());
     }
 
-    /** Ranking, verification and the gate decide conflicts through one rule; a private hardBlock() check would miss the city. */
+    /** Ranking, verification, workflow and the gate decide conflicts through one rule; a private hardBlock check would miss the city. */
     @Test
     void onlyVerifyPriorityTurnsFindingsIntoAHardConflict() throws Exception {
-        List<String> readers = new ArrayList<>();
+        List<String> hardBlockCalls = new ArrayList<>();
+        List<String> rawHardBlockRefs = new ArrayList<>();
+        List<String> anyHardBlockRefs = new ArrayList<>();
         try (var files = Files.walk(Path.of("src/main/java"))) {
             for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                if (Files.readString(file).contains(".hardBlock()")) readers.add(file.getFileName().toString());
+                String source = Files.readString(file);
+                String name = file.getFileName().toString();
+                if (source.contains(".hardBlock()")) hardBlockCalls.add(name);
+                if (source.contains("\"hardBlock\"") && !"VerifyPriority.java".equals(name)) {
+                    rawHardBlockRefs.add(name);
+                }
+                if (source.contains("hardBlock")) anyHardBlockRefs.add(name);
             }
         }
-        assertEquals(List.of(), readers, "use VerifyPriority.hardConflict instead of reading hardBlock()");
+        assertEquals(List.of(), hardBlockCalls, "use VerifyPriority.hardConflict instead of reading hardBlock()");
+        assertEquals(List.of(), rawHardBlockRefs,
+                "use VerifyPriority.hardConflict instead of reading raw \"hardBlock\"");
+        assertEquals(List.of("JobAvailabilityMatcher.java", "VerifyPriority.java"),
+                anyHardBlockRefs.stream().sorted().toList(),
+                "only JobAvailabilityMatcher (producer) and VerifyPriority (authority) may reference hardBlock");
     }
 
     @Test

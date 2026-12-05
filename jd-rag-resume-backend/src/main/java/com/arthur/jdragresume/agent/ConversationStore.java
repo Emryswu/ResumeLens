@@ -39,10 +39,14 @@ public class ConversationStore {
     private static final Logger log = LoggerFactory.getLogger(ConversationStore.class);
     /** Extra grace beyond the turn budget so timeout handling can checkpoint and emit its terminal event before lease expiry. */
     static final long LEASE_GRACE_MS = 5_000L;
+    /** Maximum time a queued turn may wait in the executor before starting; keeps queue wait from eating execution lease. */
+    static final long QUEUE_LEASE_MS = 10 * 60_000L;
     static final ObjectMapper JSON = new ObjectMapper();
     final JdbcTemplate jdbc;
     final TransactionTemplate transactions;
     private final Clock clock;
+    private final long leaseGraceMs;
+    private final long queueLeaseMs;
 
     public ConversationStore(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this(jdbc, transactionManager, Clock.systemUTC());
@@ -54,9 +58,16 @@ public class ConversationStore {
     }
 
     public ConversationStore(JdbcTemplate jdbc, PlatformTransactionManager transactionManager, Clock clock) {
+        this(jdbc, transactionManager, clock, LEASE_GRACE_MS, QUEUE_LEASE_MS);
+    }
+
+    ConversationStore(JdbcTemplate jdbc, PlatformTransactionManager transactionManager, Clock clock,
+                      long leaseGraceMs, long queueLeaseMs) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock == null ? Clock.systemUTC() : clock;
+        this.leaseGraceMs = Math.max(0L, leaseGraceMs);
+        this.queueLeaseMs = Math.max(0L, queueLeaseMs);
     }
 
     public List<Header> list(long userId) {
@@ -155,8 +166,9 @@ public class ConversationStore {
             Instant now = clock.instant();
             long acceptedAt = now.toEpochMilli();
             var provisionalRun = new Run(userId, id, turnId, runId, normalized, summary, acceptedAt);
+            long initialLeaseMs = Math.max(timeoutMs + leaseGraceMs, queueLeaseMs);
             jdbc.update("UPDATE agent_conversation SET state='RUNNING',current_turn=?,active_run=?,run_expires_at=?,title=?,updated_at=? WHERE id=?",
-                    turnId, runId, acceptedAt + timeoutMs + LEASE_GRACE_MS, question != null && row.eventSequence() == 0
+                    turnId, runId, acceptedAt + initialLeaseMs, question != null && row.eventSequence() == 0
                             ? question.substring(0, Math.min(120, question.length())) : row.title(), Timestamp.from(now), id);
             syncMessages(id, messages);
             Event acceptedEvent;
@@ -167,7 +179,21 @@ public class ConversationStore {
         });
     }
 
-    public List<AgentMessage> messages(long id) {
+    /**
+     * Starts the active execution lease once a worker thread begins executing the turn so waiting
+     * in the executor queue does not consume execution time.
+     */
+    public Run beginExecution(Run run, long timeoutMs) {
+        return owned(run, row -> {
+            long startedAt = clock.millis();
+            jdbc.update("UPDATE agent_conversation SET run_expires_at=? WHERE id=?",
+                    startedAt + timeoutMs + leaseGraceMs, run.conversationId());
+            return new Run(run.userId(), run.conversationId(), run.turnId(), run.runId(),
+                    run.input(), run.summary(), startedAt, run.acceptedEvent());
+        });
+    }
+
+    List<AgentMessage> messages(long id) {
         return jdbc.query("SELECT payload FROM agent_conversation_message WHERE conversation_id=? ORDER BY position", (rs, n) -> {
             try { return JSON.readValue(rs.getString(1), AgentMessage.class); }
             catch (JsonProcessingException ex) { throw new IllegalStateException("invalid stored model message", ex); }

@@ -1,11 +1,12 @@
 "use client";
 
 import { CircleAlert, CircleCheck, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AppShell } from "../components/AppShell";
 import { LoginPage, type AuthForm, type AuthMode } from "../components/LoginPage";
 import { ErrorState } from "../components/StateBlock";
+import { useSessionUser } from "../components/use-session-user";
 import { Workbench } from "../components/Workbench";
 import { HistorySection } from "../components/workspace/HistorySection";
 import { JobLibrarySection } from "../components/workspace/JobLibrarySection";
@@ -13,18 +14,14 @@ import { MatchReportSection } from "../components/workspace/MatchReportSection";
 import { ResumeLibrarySection } from "../components/workspace/ResumeLibrarySection";
 import { SavedJobsSection } from "../components/workspace/SavedJobsSection";
 import {
-  AUTH_EXPIRED_EVENT,
   type AiStatus,
   type Analysis,
   type Job,
   type PageData,
   type Resume,
-  type User,
   apiRequest,
   getAuthSessionId,
   isAuthSessionCurrent,
-  logoutSession,
-  refreshSession,
   setAccessToken,
   visibleApiErrorMessage,
 } from "../lib/api";
@@ -47,14 +44,18 @@ import {
 } from "./workspace-helpers";
 
 export default function Home() {
-  const [token, setToken] = useState("");
+  const authExpiredHandlerRef = useRef<() => void>(() => {});
+  const { user, status, logout: sessionLogout, signedIn } = useSessionUser({
+    signInHere: true,
+    onAuthExpired: () => authExpiredHandlerRef.current(),
+  });
+  const token = status === "signedIn" && user ? String(user.id) : "";
   const [pageView, setPageView] = useState<HashView>("match");
   const [fetchingReport, setFetchingReport] = useState(false);
   // Bumped by every chooseResume call. Re-selecting the same resume leaves
   // selectedResumeId unchanged, so without this counter nothing would depend-change
   // to refetch the per-job scores that chooseResume just cleared.
   const [resumeScopeEpoch, setResumeScopeEpoch] = useState(0);
-  const [user, setUser] = useState<User | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [auth, setAuth] = useState<AuthForm>({ username: "", password: "", email: "", displayName: "" });
   const [resumes, setResumes] = useState<Resume[]>([]);
@@ -212,8 +213,6 @@ export default function Home() {
   function clearAuthenticatedView() {
     activeAnalysisRun.current = null;
     resetAllRanking();
-    setToken("");
-    setUser(null);
     setAiStatus(null);
     clearSavedJobs();
     setFetchingReport(false);
@@ -237,6 +236,13 @@ export default function Home() {
     setWorkspaceError("");
     clearReportFetchError();
   }
+
+  useEffect(() => {
+    authExpiredHandlerRef.current = () => {
+      clearAuthenticatedView();
+      setError("登录已过期，请重新登录");
+    };
+  });
 
   const loadWorkspace = useCallback(async () => {
     const sessionId = getAuthSessionId();
@@ -293,51 +299,63 @@ export default function Home() {
     }
   }
 
+  const pendingAnalysisIdRef = useRef<number | null>(null);
+
   useEffect(() => {
-    let active = true;
     const params = new URLSearchParams(window.location.search);
     const resumeIdParam = Number(params.get("resumeId"));
     const jobIdParam = Number(params.get("jobId"));
     const analysisIdParam = Number(params.get("analysisId"));
+    if (Number.isFinite(analysisIdParam) && analysisIdParam > 0) {
+      pendingAnalysisIdRef.current = analysisIdParam;
+    }
+    if ((!Number.isFinite(resumeIdParam) || resumeIdParam <= 0)
+        && (!Number.isFinite(jobIdParam) || jobIdParam <= 0)) {
+      return;
+    }
     const locationTimer = window.setTimeout(() => {
       if (Number.isFinite(resumeIdParam) && resumeIdParam > 0) chooseResume(resumeIdParam);
       if (Number.isFinite(jobIdParam) && jobIdParam > 0) chooseJob(jobIdParam);
     }, 0);
-
-    const handleAuthExpired = () => {
-      clearAuthenticatedView();
-      setError("登录已过期，请重新登录");
-    };
-    window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
-    void refreshSession().then(async (session) => {
-      if (!session || !active) return;
-      const sessionId = getAuthSessionId();
-      setToken(session.accessToken);
-      setUser(session.user);
-      void loadAiStatus(sessionId, () => active);
-      await loadWorkspace();
-      if (!active || !isAuthSessionCurrent(sessionId)) return;
-      if (Number.isFinite(analysisIdParam) && analysisIdParam > 0) {
-        try {
-          const requestedAnalysis = await apiRequest<Analysis>(`/api/analysis-histories/${analysisIdParam}`);
-          if (!active || !isAuthSessionCurrent(sessionId)) return;
-          chooseResume(requestedAnalysis.resumeId);
-          chooseJob(requestedAnalysis.jobDescriptionId);
-          setAnalysis(requestedAnalysis);
-          setMatchMode("report");
-        } catch (reason) {
-          if (!active || !isAuthSessionCurrent(sessionId)) return;
-          reportRequestError(reason, "无法读取指定分析报告");
-        }
-      }
-    });
     return () => {
-      active = false;
       window.clearTimeout(locationTimer);
-      window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     };
+  // Only apply initial URL selection once on mount.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const bootstrapSignedInWorkspace = useEffectEvent(async (isActive: () => boolean) => {
+    const sessionId = getAuthSessionId();
+    void loadAiStatus(sessionId, isActive);
+    await loadWorkspace();
+    const analysisIdParam = pendingAnalysisIdRef.current;
+    if (analysisIdParam == null || !isActive() || !isAuthSessionCurrent(sessionId)) return;
+    pendingAnalysisIdRef.current = null;
+    try {
+      const requestedAnalysis = await apiRequest<Analysis>(`/api/analysis-histories/${analysisIdParam}`);
+      if (!isActive() || !isAuthSessionCurrent(sessionId)) return;
+      chooseResume(requestedAnalysis.resumeId);
+      chooseJob(requestedAnalysis.jobDescriptionId);
+      setAnalysis(requestedAnalysis);
+      setMatchMode("report");
+    } catch (reason) {
+      if (!isActive() || !isAuthSessionCurrent(sessionId)) return;
+      reportRequestError(reason, "无法读取指定分析报告");
+    }
+  });
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (status !== "signedIn" || userId == null) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (active) void bootstrapSignedInWorkspace(() => active);
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [status, userId]);
 
   async function submitAuth(event: FormEvent) {
     event.preventDefault();
@@ -346,11 +364,8 @@ export default function Home() {
     try {
       const result = await signInRequest(apiRequest, authMode, auth);
       setAccessToken(result.accessToken);
-      setToken(result.accessToken);
-      setUser(result.user);
-      void loadAiStatus(getAuthSessionId());
+      signedIn(result.user);
       setNotice(`欢迎回来，${result.user.displayName}`);
-      await loadWorkspace();
     } catch (reason) {
       reportRequestError(reason, "登录失败");
     } finally {
@@ -359,8 +374,8 @@ export default function Home() {
   }
 
   function logout() {
-    void logoutSession();
     clearAuthenticatedView();
+    sessionLogout();
   }
 
   useEffect(() => {
@@ -397,7 +412,7 @@ export default function Home() {
   const workspaceLoading = workspaceStatus === "loading";
   const workspaceFailed = workspaceStatus === "error";
 
-  if (!token) {
+  if (status !== "signedIn" || !user) {
     return (
       <LoginPage
         mode={authMode}

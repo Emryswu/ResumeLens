@@ -134,7 +134,7 @@ public class ResumeRagService {
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new BusinessException("RAG_RETRIEVAL_FAILED", "failed to index or retrieve resume evidence");
+            throw new BusinessException("RAG_RETRIEVAL_FAILED", "failed to index or retrieve resume evidence", ex);
         }
     }
 
@@ -297,15 +297,48 @@ public class ResumeRagService {
         }
         String haystack = content.toLowerCase(Locale.ROOT);
         List<String> hits = new ArrayList<>();
+        int limit = Math.max(1, properties.getMaxKeywordBoosts());
         for (String keyword : keywords) {
-            if (haystack.contains(keyword.toLowerCase(Locale.ROOT))) {
+            if (containsKeyword(haystack, keyword)) {
                 hits.add(keyword);
-                if (hits.size() >= Math.max(1, properties.getMaxKeywordBoosts())) {
+                if (hits.size() >= limit) {
                     break;
                 }
             }
         }
         return hits;
+    }
+
+    private static boolean containsKeyword(String haystack, String keyword) {
+        if (keyword == null || keyword.isEmpty()) {
+            return false;
+        }
+        String normalized = keyword.toLowerCase(Locale.ROOT);
+        boolean allAscii = normalized.chars().allMatch(ch -> ch < 128);
+        boolean checkLeft = allAscii || isAsciiAlnum(normalized.charAt(0));
+        boolean checkRight = allAscii || isAsciiAlnum(normalized.charAt(normalized.length() - 1));
+        if (!checkLeft && !checkRight) {
+            return haystack.contains(normalized);
+        }
+        int length = normalized.length();
+        int from = 0;
+        while (true) {
+            int idx = haystack.indexOf(normalized, from);
+            if (idx < 0) {
+                return false;
+            }
+            boolean leftOk = !checkLeft || idx == 0 || !isAsciiAlnum(haystack.charAt(idx - 1));
+            int end = idx + length;
+            boolean rightOk = !checkRight || end == haystack.length() || !isAsciiAlnum(haystack.charAt(end));
+            if (leftOk && rightOk) {
+                return true;
+            }
+            from = idx + 1;
+        }
+    }
+
+    private static boolean isAsciiAlnum(char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
     }
 
     public HardSkillCoverage assessHardSkills(JobDescription jobDescription, List<RetrievedChunk> keptChunks) {

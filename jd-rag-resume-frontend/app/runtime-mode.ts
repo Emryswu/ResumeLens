@@ -1,7 +1,7 @@
 /** How the page describes which model answers: never more than the backend says it runs. */
 import type { AiStatus } from "./lib/api";
 
-export function configuredModel(status: AiStatus | null) {
+function configuredModel(status: AiStatus | null) {
   return status?.model.trim() || "模型未配置";
 }
 

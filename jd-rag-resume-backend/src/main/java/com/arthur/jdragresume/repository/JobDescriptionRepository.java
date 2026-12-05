@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,12 @@ public interface JobDescriptionRepository extends JpaRepository<JobDescription, 
             Long userId,
             String sourcePlatform,
             String sourceJobId
+    );
+
+    List<JobDescription> findByUserIdAndSourcePlatformAndSourceJobIdIn(
+            Long userId,
+            String sourcePlatform,
+            Collection<String> sourceJobIds
     );
 
     long countByUserId(Long userId);

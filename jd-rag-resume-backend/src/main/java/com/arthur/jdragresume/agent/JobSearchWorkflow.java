@@ -93,13 +93,14 @@ final class JobSearchWorkflow {
         Set<String> pendingBossCalls = new LinkedHashSet<>();
         Map<String, Long> pendingVerifications = new LinkedHashMap<>();
         Map<String, Long> pendingChecks = new LinkedHashMap<>();
-        Map<Long, Check> checks = new LinkedHashMap<>();
         String haltReason = null;
         Map<String, Boolean> estimatedDailyPageCharged = new LinkedHashMap<>();
         List<Attempt> attempts = new ArrayList<>();
         Map<String, Long> attempted = new LinkedHashMap<>();
         Set<Long> verified = new LinkedHashSet<>();
         Set<Long> jobIds = new LinkedHashSet<>();
+        Map<Long, String> jobLocations = new LinkedHashMap<>();
+        Map<Long, JsonNode> checkPayloads = new LinkedHashMap<>();
         Integer dailyPagesLeft = null;
         int pagesRead = 0;
         List<Long> latestSuggestedVerify = new ArrayList<>();
@@ -160,16 +161,29 @@ final class JobSearchWorkflow {
                 String blocked = JobSearchStopPolicy.haltReason(result);
                 if (blocked != null && haltReason == null) haltReason = blocked;
             }
+            if (result.path("ok").asBoolean(false)) {
+                String toolName = result.path("tool").asText();
+                JsonNode okData = result.path("untrusted_data");
+                if ("get_job".equals(toolName) && okData.path("jobId").canConvertToLong()
+                        && okData.hasNonNull("location")) {
+                    jobLocations.put(okData.path("jobId").asLong(), okData.path("location").asText());
+                } else if ("search_jobs".equals(toolName)) {
+                    for (JsonNode item : okData.path("jobs")) {
+                        if (item.path("jobId").canConvertToLong() && item.hasNonNull("location")) {
+                            jobLocations.put(item.path("jobId").asLong(), item.path("location").asText());
+                        }
+                    }
+                }
+            }
             Long checkedJob = pendingChecks.remove(message.toolCallId());
             if (checkedJob != null) {
                 JsonNode data = result.path("untrusted_data");
                 if (result.path("ok").asBoolean(false) && "FULL".equals(data.path("captureDepth").asText())
                         && data.path("jobId").asLong(-1) == checkedJob) {
-                    JsonNode findings = data.path("findings");
-                    boolean blocked = findings.path("hardBlock").asBoolean(false);
-                    boolean eligible = findings.path("jdConditionsMet").asBoolean(false);
-                    boolean unknown = findings.path("hasUnknown").asBoolean(false);
-                    checks.put(checkedJob, new Check(!blocked && eligible, !blocked && !eligible && unknown));
+                    if (data.hasNonNull("location")) {
+                        jobLocations.put(checkedJob, data.path("location").asText());
+                    }
+                    checkPayloads.put(checkedJob, data);
                 }
                 continue;
             }
@@ -187,6 +201,9 @@ final class JobSearchWorkflow {
                             && ("SAVED_FULL".equals(status) || "ALREADY_FULL".equals(status))
                             && "FULL".equals(data.path("captureDepth").asText())) {
                         verified.add(verifiedCandidate);
+                        if (data.hasNonNull("location")) {
+                            jobLocations.put(verifiedCandidate, data.path("location").asText());
+                        }
                         if ("ALREADY_FULL".equals(status)) {
                             attempted.remove(message.toolCallId());
                             if (reserved) dailyPagesLeft++;
@@ -217,11 +234,15 @@ final class JobSearchWorkflow {
         boolean internship = "实习".equals(context.jobType());
         Set<Long> qualified = new LinkedHashSet<>();
         Set<Long> unknown = new LinkedHashSet<>();
-        checks.forEach((id, check) -> {
+        checkPayloads.forEach((id, data) -> {
             // FULL verification is authoritative, including ALREADY_FULL. Attempts alone never qualify.
             if (!verified.contains(id)) return;
-            if (check.qualified()) qualified.add(id);
-            else if (check.unknown()) unknown.add(id);
+            JsonNode findings = data.path("findings");
+            boolean blocked = VerifyPriority.hardConflict(data, jobLocations.get(id), context) != null;
+            boolean eligible = findings.path("jdConditionsMet").asBoolean(false);
+            boolean hasUnknown = findings.path("hasUnknown").asBoolean(false);
+            if (!blocked && eligible) qualified.add(id);
+            else if (!blocked && !eligible && hasUnknown) unknown.add(id);
         });
         return new Snapshot(List.copyOf(attempts), requestedPages, pagesRead, jobIds.size(), dailyPagesLeft,
                 List.copyOf(new LinkedHashSet<>(attempted.values())), List.copyOf(verified), internship,
@@ -401,7 +422,6 @@ final class JobSearchWorkflow {
     }
 
     record Attempt(String callId, String keyword, String city, String experience, int pages) { }
-    private record Check(boolean qualified, boolean unknown) { }
     record Snapshot(List<Attempt> attempts, int requestedPages, int pagesRead, int uniqueJobs,
                     Integer dailyPagesLeft, List<Long> attemptedIds, List<Long> verifiedIds, boolean internship,
                     String haltReason, Set<Long> qualifiedIds, Set<Long> unknownIds,

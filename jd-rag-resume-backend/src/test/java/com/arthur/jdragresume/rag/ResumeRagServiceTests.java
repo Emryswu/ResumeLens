@@ -212,4 +212,89 @@ class ResumeRagServiceTests {
 
         assertEquals(List.of("JavaScript"), coverage.required());
     }
+
+    @Test
+    void asciiKeywordBoostUsesWordBoundariesWhileCjkTermsKeepSubstringMatching() throws Exception {
+        RagProperties properties = new RagProperties();
+        properties.setHybridEnabled(true);
+        properties.setMinSimilarity(0.0);
+        properties.setTopK(5);
+        properties.setDualQueryEnabled(false);
+        properties.setChunkSize(900);
+        properties.setChunkOverlap(0);
+
+        String googleOnlyChunk = "在Google Cloud平台参与内部工具开发，负责运维自动化脚本编写。";
+        String goSlashChunk = "精通Go/Golang高并发服务端研发，主导核心网关设计。";
+        String goChineseChunk = "三年使用Go开发微服务经验，熟悉高可用微服务架构设计。";
+        String document = String.join("\n\n", googleOnlyChunk, goSlashChunk, goChineseChunk);
+
+        TextChunker chunker = new TextChunker(properties) {
+            @Override public List<String> split(String text) {
+                return List.of(googleOnlyChunk, goSlashChunk, goChineseChunk);
+            }
+            @Override public List<PositionedChunk> splitWithPositions(String text) {
+                return List.of(
+                        new PositionedChunk(0, googleOnlyChunk),
+                        new PositionedChunk(googleOnlyChunk.length() + 2, goSlashChunk),
+                        new PositionedChunk(document.indexOf(goChineseChunk), goChineseChunk)
+                );
+            }
+        };
+        List<ResumeChunk> stored = new ArrayList<>();
+        ResumeChunkRepository repository = (ResumeChunkRepository) Proxy.newProxyInstance(
+                ResumeChunkRepository.class.getClassLoader(), new Class<?>[]{ResumeChunkRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "findByResumeIdOrderByChunkIndexAsc" -> List.copyOf(stored);
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        EmbeddingModel embeddings = (EmbeddingModel) Proxy.newProxyInstance(
+                EmbeddingModel.class.getClassLoader(), new Class<?>[]{EmbeddingModel.class},
+                (proxy, method, args) -> {
+                    if (!method.getName().equals("embed")) throw new UnsupportedOperationException(method.getName());
+                    @SuppressWarnings("unchecked")
+                    List<String> texts = (List<String>) args[0];
+                    return texts.stream()
+                            .map(t -> t.startsWith(properties.getQueryPrefix())
+                                    ? new float[]{1.0f, 0.0f}
+                                    : new float[]{0.8f, 0.6f})
+                            .toList();
+                });
+        ResumeIndexStore store = new ResumeIndexStore(repository) {
+            @Override public List<ResumeChunk> replace(Long resumeId, List<ResumeChunk> replacements) {
+                stored.clear();
+                stored.addAll(replacements);
+                return List.copyOf(stored);
+            }
+        };
+        AppUser user = new AppUser();
+        Resume resume = new Resume();
+        ReflectionTestUtils.setField(resume, "id", 20L);
+        resume.setUser(user);
+        resume.setRawText(document);
+
+        JobDescription job = new JobDescription();
+        job.setTitle("Go");
+        job.setDescription("微服务");
+        job.setRequirements("Go");
+
+        ObjectMapper mapper = new ObjectMapper();
+        try (LuceneVectorIndex index = new LuceneVectorIndex(mapper, tempDir.toString())) {
+            ResumeRagService service = new ResumeRagService(embeddings, repository, chunker, properties, mapper, store, index);
+            List<RetrievedChunk> results = service.retrieve(user, resume, job);
+
+            RetrievedChunk googleResult = results.stream()
+                    .filter(c -> c.content().equals(googleOnlyChunk)).findFirst().orElseThrow();
+            RetrievedChunk goSlashResult = results.stream()
+                    .filter(c -> c.content().equals(goSlashChunk)).findFirst().orElseThrow();
+            RetrievedChunk goChineseResult = results.stream()
+                    .filter(c -> c.content().equals(goChineseChunk)).findFirst().orElseThrow();
+
+            assertEquals(List.of(), googleResult.boostKeywords(), "\"go\" must not match inside \"google\"");
+            assertEquals(googleResult.rawSimilarity(), googleResult.similarity(), 0.000001);
+            assertTrue(goSlashResult.boostKeywords().contains("Go"), "must boost Go/Golang: " + goSlashResult.boostKeywords());
+            assertTrue(goSlashResult.similarity() > goSlashResult.rawSimilarity());
+            assertTrue(goChineseResult.boostKeywords().contains("Go"), "must boost 使用Go开发: " + goChineseResult.boostKeywords());
+            assertTrue(goChineseResult.boostKeywords().contains("微服务"), "CJK substring matching must stay intact");
+        }
+    }
 }

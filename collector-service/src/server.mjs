@@ -9,18 +9,61 @@ const require = createRequire(import.meta.url);
 const runnerModule = require("../../browser-extension/src/collect-runner.js");
 const search = require("../../browser-extension/src/boss-search.js");
 
+function isValidBudgetDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
+}
+
+function publicTaskView(state) {
+  if (!state) return null;
+  const { epoch: _epoch, tabId: _tabId, returnUrl: _returnUrl, ...view } = state;
+  return structuredClone(view);
+}
+
+export function formatListeningMessage(address, fallbackPort = 3108) {
+  const port = typeof address === "object" && address && Number.isInteger(address.port) ? address.port : fallbackPort;
+  return `ResumeLens collector listening on 127.0.0.1:${port}`;
+}
+
 export async function createCollectorService({ token, dataDir, chromium, browserFactory = createPatchrightBrowser,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   if (!token) throw new Error("COLLECTOR_TOKEN is required");
   const owners = await fileStore(join(dataDir, "task-owners.json"));
+  const stores = new Map();
   const runners = new Map();
   const browsers = [];
   let closing;
+  function storeFor(userId) {
+    if (!stores.has(userId)) {
+      let pending;
+      pending = fileStore(join(dataDir, "state", `${userId}.json`)).catch((error) => {
+        if (stores.get(userId) === pending) stores.delete(userId);
+        throw error;
+      });
+      stores.set(userId, pending);
+    }
+    return stores.get(userId);
+  }
+  async function storedTask(userId, taskId) {
+    const storage = await storeFor(userId);
+    const key = runnerModule.KEY_PREFIX + taskId;
+    const state = await storage.get(key);
+    if (!state) return null;
+    if (state.status === "running") {
+      state.status = "stopped";
+      state.stopReason = "WORKER_RESTARTED";
+      state.stopMessage = runnerModule.STOP_MESSAGES.WORKER_RESTARTED;
+      state.updatedAt = Date.now();
+      await storage.set(key, state);
+    }
+    return publicTaskView(state);
+  }
   async function runnerFor(userId) {
     if (!runners.has(userId)) {
       let pending;
       pending = (async () => {
-        const storage = await fileStore(join(dataDir, "state", `${userId}.json`));
+        const storage = await storeFor(userId);
         const browser = await browserFactory({ chromium, profileDir: userProfileDir(dataDir, userId) });
         try {
           const runner = runnerModule.create({ browser, storage, daily: storage,
@@ -72,10 +115,12 @@ export async function createCollectorService({ token, dataDir, chromium, browser
         const body = Buffer.concat(chunks, totalBytes).toString("utf8");
         let command;
         try { command = JSON.parse(body); } catch { return send(400, { error: "invalid JSON" }); }
-        if (!Number.isSafeInteger(command.userId) || command.userId < 1 || typeof command.conversationId !== "string") return send(400, { error: "invalid owner" });
-        if (!Number.isInteger(command.pageAllowance) || command.pageAllowance < 1 || command.pageAllowance > 3) return send(400, { error: "page allowance required" });
+        if (!command || typeof command !== "object" || Array.isArray(command)) return send(400, { code: "INVALID_COMMAND", error: "command object required" });
+        if (!Number.isSafeInteger(command.userId) || command.userId < 1 || typeof command.conversationId !== "string") return send(400, { code: "INVALID_COMMAND", error: "invalid owner" });
+        if (!Number.isInteger(command.pageAllowance) || command.pageAllowance < 1 || command.pageAllowance > 3) return send(400, { code: "INVALID_COMMAND", error: "page allowance required" });
+        if (!isValidBudgetDate(command.budgetDate)) return send(400, { code: "INVALID_COMMAND", error: "budget date required" });
         const validation = command.mode === "detail" ? search.validateDetailCommand(command) : search.validateCommand(command);
-        if (!validation.ok) return send(400, { error: validation.error });
+        if (!validation.ok) return send(400, { code: "INVALID_COMMAND", error: validation.error });
         const owner = await owners.get(command.taskId);
         if (owner != null && owner !== command.userId) return send(409, { error: "task already owned" });
         const runner = await runnerFor(command.userId);
@@ -85,12 +130,20 @@ export async function createCollectorService({ token, dataDir, chromium, browser
       }
       const match = req.url.match(/^\/tasks\/([A-Za-z0-9_-]{1,100})(\/cancel)?$/);
       if (!match) return send(404, { error: "unknown route" });
-      const owner = await owners.get(match[1]);
+      if (match[2] ? req.method !== "POST" : req.method !== "GET") {
+        return send(405, { error: "method not allowed" });
+      }
+      const taskId = match[1];
+      const owner = await owners.get(taskId);
       if (owner == null) return send(404, { error: "unknown task" });
-      const runner = await runnerFor(owner);
-      if (req.method === "POST" && match[2]) return send(200, { task: await runner.cancel(match[1]) });
-      if (req.method !== "GET" || match[2]) return send(405, { error: "method not allowed" });
-      const task = await runner.status(match[1]);
+      const activeRunner = runners.has(owner) ? await runnerFor(owner) : null;
+      if (match[2]) {
+        const task = activeRunner ? await activeRunner.cancel(taskId) : await storedTask(owner, taskId);
+        if (!task) return send(404, { error: "unknown task" });
+        return send(200, { task });
+      }
+      const task = activeRunner ? await activeRunner.status(taskId) : await storedTask(owner, taskId);
+      if (!task) return send(404, { error: "unknown task" });
       return send(200, { type: task.status === "running" ? "progress" : "result", task });
     } catch (error) {
       console.error("Collector request failed:", error.message);
@@ -111,6 +164,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { chromium } = await import("patchright");
   const service = await createCollectorService({ chromium, token: process.env.COLLECTOR_TOKEN,
     dataDir: resolve(process.env.COLLECTOR_DATA_DIR || "data") });
-  service.server.listen(Number(process.env.COLLECTOR_PORT || 3108), "127.0.0.1", () => console.log("ResumeLens collector listening on 127.0.0.1:3108"));
+  const port = Number(process.env.COLLECTOR_PORT || 3108);
+  service.server.listen(port, "127.0.0.1", () => {
+    console.log(formatListeningMessage(service.server.address(), port));
+  });
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, async () => { await service.close(); process.exit(0); });
 }

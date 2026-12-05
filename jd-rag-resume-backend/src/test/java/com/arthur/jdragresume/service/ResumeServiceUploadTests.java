@@ -218,6 +218,81 @@ class ResumeServiceUploadTests {
         );
     }
 
+    @Test
+    void rejectsDisguisedUploadsWithMismatchedMagicBytesAndAcceptsValidHeaders(@TempDir Path tempDir) throws Exception {
+        ResumeService service = service(tempDir, 0L, 0L, Optional.empty());
+        byte[] plainBytes = "Java backend developer with Spring Boot, MySQL and Redis experience."
+                .getBytes(StandardCharsets.UTF_8);
+
+        MockMultipartFile fakePdf = new MockMultipartFile("file", "resume.pdf", "application/pdf", plainBytes);
+        BusinessException pdfEx = assertThrows(BusinessException.class,
+                () -> service.upload(fakePdf, "Fake PDF", "Arthur", null, null));
+        assertEquals("UNSUPPORTED_FILE_TYPE", pdfEx.getCode());
+
+        MockMultipartFile zipAsPdf = new MockMultipartFile(
+                "file", "archive.pdf", "application/pdf", new byte[] {'P', 'K', 0x03, 0x04, 0x14, 0x00});
+        assertEquals("UNSUPPORTED_FILE_TYPE", assertThrows(BusinessException.class,
+                () -> service.upload(zipAsPdf, "Zip PDF", "Arthur", null, null)).getCode());
+
+        MockMultipartFile fakeDocx = new MockMultipartFile(
+                "file", "resume.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                plainBytes);
+        assertEquals("UNSUPPORTED_FILE_TYPE", assertThrows(BusinessException.class,
+                () -> service.upload(fakeDocx, "Fake DOCX", "Arthur", null, null)).getCode());
+
+        MockMultipartFile fakeDoc = new MockMultipartFile(
+                "file", "resume.doc", "application/msword", new byte[] {'M', 'Z', 0x00, 0x01});
+        assertEquals("UNSUPPORTED_FILE_TYPE", assertThrows(BusinessException.class,
+                () -> service.upload(fakeDoc, "Fake DOC", "Arthur", null, null)).getCode());
+
+        MockMultipartFile binaryTxt = new MockMultipartFile(
+                "file", "resume.txt", "text/plain", new byte[] {'J', 'a', 'v', 'a', 0x00, 'b', 'i', 'n'});
+        assertEquals("UNSUPPORTED_FILE_TYPE", assertThrows(BusinessException.class,
+                () -> service.upload(binaryTxt, "Binary TXT", "Arthur", null, null)).getCode());
+
+        MockMultipartFile binaryMd = new MockMultipartFile(
+                "file", "resume.md", "text/markdown", new byte[] {'P', 'K', 0x03, 0x04, 0x14});
+        assertEquals("UNSUPPORTED_FILE_TYPE", assertThrows(BusinessException.class,
+                () -> service.upload(binaryMd, "Binary MD", "Arthur", null, null)).getCode());
+
+        Path userDir = tempDir.resolve("1");
+        if (Files.exists(userDir)) {
+            try (Stream<Path> files = Files.list(userDir)) {
+                assertEquals(0, files.count(), "rejected disguised files must never be written to storage");
+            }
+        }
+
+        java.io.ByteArrayOutputStream pdfOut = new java.io.ByteArrayOutputStream();
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            var page = new org.apache.pdfbox.pdmodel.PDPage();
+            doc.addPage(page);
+            try (var content = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                content.beginText();
+                content.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                        org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA_BOLD), 12);
+                content.newLineAtOffset(72, 720);
+                content.showText("Arthur Chen - Java backend developer with Spring Boot, MySQL and Redis");
+                content.endText();
+            }
+            doc.save(pdfOut);
+        }
+        assertEquals("pdf", service.upload(
+                new MockMultipartFile("file", "valid.pdf", "application/pdf", pdfOut.toByteArray()),
+                "Valid PDF", "Arthur", null, null).fileExtension());
+
+        java.io.ByteArrayOutputStream docxOut = new java.io.ByteArrayOutputStream();
+        try (org.apache.poi.xwpf.usermodel.XWPFDocument doc = new org.apache.poi.xwpf.usermodel.XWPFDocument()) {
+            doc.createParagraph().createRun().setText("Arthur Chen - Java backend developer with Spring Boot, MySQL and Redis.");
+            doc.write(docxOut);
+        }
+        assertEquals("docx", service.upload(
+                new MockMultipartFile("file", "valid.docx",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        docxOut.toByteArray()),
+                "Valid DOCX", "Arthur", null, null).fileExtension());
+    }
+
     private static void runCreate(
             ResumeService service,
             CountDownLatch start,

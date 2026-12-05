@@ -53,6 +53,8 @@ class ResumeServiceTransactionScopeTests {
                 .isAnnotationPresent(Transactional.class));
         assertFalse(JobDescriptionService.class.getMethod("bulkImport", JobDescriptionBulkImportRequest.class)
                 .isAnnotationPresent(Transactional.class));
+        assertFalse(JobDescriptionService.class.getMethod("captureListings", List.class, String.class)
+                .isAnnotationPresent(Transactional.class));
     }
 
     @Test

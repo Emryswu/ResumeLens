@@ -43,7 +43,7 @@ public class AnalysisHistoryService {
     @Transactional(readOnly = true)
     public PageResponse<AnalysisHistoryResponse> findAll(int page, int size, String keyword) {
         AppUser user = currentUserService.getCurrentUser();
-        var pageRequest = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        var pageRequest = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         return PageResponse.from(analysisHistoryRepository
                 .searchByUserId(user.getId(), escapedKeyword(keyword), pageRequest)
                 .map(AnalysisHistoryResponse::listItem));

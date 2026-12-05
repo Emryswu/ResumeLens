@@ -120,7 +120,7 @@ public final class ChatGptResponsesProtocol {
         } catch (BusinessException ex) {
             throw ex;
         } catch (IOException ex) {
-            throw new BusinessException("AI_REQUEST_ERROR", "ChatGPT stream was interrupted");
+            throw new BusinessException("AI_REQUEST_ERROR", "ChatGPT stream was interrupted", ex);
         }
         throw new BusinessException("AI_REQUEST_ERROR", "AI stream ended without response.completed");
     }

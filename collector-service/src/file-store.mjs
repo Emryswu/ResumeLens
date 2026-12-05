@@ -10,17 +10,42 @@ export async function fileStore(path) {
   let queue = Promise.resolve();
   function change(action) {
     const next = queue.then(async () => {
-      action();
-      await writeFile(path + ".tmp", JSON.stringify(data), "utf8");
-      await rename(path + ".tmp", path);
+      const rollback = action();
+      try {
+        await writeFile(path + ".tmp", JSON.stringify(data), "utf8");
+        await rename(path + ".tmp", path);
+      } catch (error) {
+        rollback();
+        throw error;
+      }
     });
-    queue = next;
+    queue = next.catch(() => {});
     return next;
   }
   return {
     async get(key) { await queue; return structuredClone(data[key]); },
     async keys() { await queue; return Object.keys(data); },
-    set(key, value) { return change(() => { data[key] = structuredClone(value); }); },
-    remove(key) { return change(() => { delete data[key]; }); },
+    set(key, value) {
+      return change(() => {
+        const had = Object.hasOwn(data, key);
+        const previous = data[key];
+        data[key] = structuredClone(value);
+        return () => {
+          if (had) data[key] = previous;
+          else delete data[key];
+        };
+      });
+    },
+    remove(key) {
+      return change(() => {
+        const had = Object.hasOwn(data, key);
+        const previous = data[key];
+        delete data[key];
+        return () => {
+          if (had) data[key] = previous;
+          else delete data[key];
+        };
+      });
+    },
   };
 }

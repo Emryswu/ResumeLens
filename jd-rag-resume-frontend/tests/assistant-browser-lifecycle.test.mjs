@@ -12,6 +12,10 @@ import * as wire from "../app/agent-stream.ts";
 import * as modelDisplay from "../app/agent-model-display.ts";
 import * as collectorModes from "../app/collector-mode.ts";
 import * as fullAccessModule from "../app/full-access.ts";
+import * as safeStorage from "../app/safe-storage.ts";
+import * as analysisPoll from "../app/analysis-poll.ts";
+import * as sampleData from "../app/sample-data.ts";
+import * as workspaceNav from "../app/workspace-nav.ts";
 
 const require = createRequire(import.meta.url);
 const TASK = {
@@ -25,10 +29,16 @@ const code = ts.transpileModule(source, {
 }).outputText;
 
 /** Mount the real page and reducer; replace network and extension I/O with controlled promises. */
-async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk = true, autoCollect = true, fullAccess = false, localChatGpt = false } = {}) {
+async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk = true, autoCollect = true, fullAccess = false, localChatGpt = false, extraConversations = [], localStorageThrows = false, resumeCount = 1, onApiRequest } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost:3000" });
   if (savedEffort != null) dom.window.localStorage.setItem("resumelens-agent-reasoning-effort", savedEffort);
   if (savedModes != null) dom.window.localStorage.setItem(collectorModes.collectorStorageKey(1), JSON.stringify(savedModes));
+  if (localStorageThrows) {
+    Object.defineProperty(dom.window, "localStorage", {
+      configurable: true,
+      get() { throw new Error("SecurityError: storage disabled"); },
+    });
+  }
   const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT };
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -46,9 +56,14 @@ async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk 
   // The server marks the task the way FullAccessPolicy would for this conversation.
   const task = () => ({ ...TASK, autoStart: header.fullAccess });
   const detail = () => ({ conversation: header, turns: stored.turns, events: [] });
+  const extras = new Map(extraConversations.map((item) => [item.conversation.id, item]));
   const api = {
     ApiError: class ApiError extends Error {},
     apiRequest: async (url, options) => {
+      if (onApiRequest) {
+        const custom = await onApiRequest(url, options);
+        if (custom !== undefined) return custom;
+      }
       if (url === "/api/ai/chatgpt/models") return {
         enabled: localChatGpt, connected: localChatGpt,
         models: localChatGpt ? [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol" }] : [],
@@ -59,15 +74,19 @@ async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk 
       }
       if (url === "/api/agent/conversations") {
         if (options?.method === "POST") { stored = wire.initialAgentChatState; header = { ...header, id: header.id + 1 }; return detail(); }
-        return [header];
+        return [header, ...extraConversations.map((item) => item.conversation)];
       }
       if (url.startsWith("/api/agent/conversations/") && options?.method === "PATCH") {
         requests.push({ path: url, body: JSON.parse(options.body) });
         header = { ...header, fullAccess: JSON.parse(options.body).fullAccess };
         return header;
       }
-      if (url.startsWith("/api/agent/conversations/")) return detail();
-      return url.startsWith("/api/resumes") ? { totalElements: 1 } : { mockEnabled: true, model: "deepseek-flash" };
+      if (url.startsWith("/api/agent/conversations/")) {
+        const id = Number(url.slice("/api/agent/conversations/".length).split("?")[0]);
+        if (extras.has(id)) return extras.get(id);
+        return detail();
+      }
+      return url.startsWith("/api/resumes") ? { totalElements: resumeCount } : { mockEnabled: true, model: "deepseek-flash", pendingTimeoutMinutes: 1 };
     },
     getAuthSessionId: () => 1,
     isAuthSessionCurrent: () => true,
@@ -124,6 +143,7 @@ async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk 
     require(id) {
       if (id === "react") return require(id);
       if (id === "../../lib/api") return api;
+      if (id === "../../safe-storage") return safeStorage;
       throw new Error(`Unexpected model hook import: ${id}`);
     },
   });
@@ -140,6 +160,7 @@ async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk 
       if (id.endsWith("/agent-model-display")) return modelDisplay;
       if (id.endsWith("/collector-mode")) return collectorModes;
       if (id.endsWith("/full-access")) return fullAccessModule;
+      if (id.endsWith("/safe-storage")) return safeStorage;
       if (id.endsWith("/components/ChoiceMenu")) return choiceExports;
       if (id.endsWith("/components/assistant/use-local-chatgpt-models")) return localModelExports;
       if (id.endsWith("/lib/api")) return api;
@@ -159,10 +180,11 @@ async function mount(t, { interrupted = false, savedEffort, savedModes, autoAsk 
         return { session, snapshot };
       } };
       if (id.includes("/components/")) return components;
-      if (id.endsWith("/analysis-poll")) return {};
+      if (id.endsWith("/analysis-poll")) return analysisPoll;
       if (id.endsWith("/runtime-mode")) return { runtimeModeLabel: () => "mock" };
-      if (id.endsWith("/sample-data") || id.endsWith("/sign-in")) return {};
-      if (id.endsWith("/workspace-nav")) return { legacyWorkspaceUrl: () => null };
+      if (id.endsWith("/sample-data")) return sampleData;
+      if (id.endsWith("/sign-in")) return {};
+      if (id.endsWith("/workspace-nav")) return workspaceNav;
       throw new Error(`Unexpected import: ${id}`);
     },
   });
@@ -442,4 +464,84 @@ test("Tab moves from the options into the switch and Escape closes the menu", as
   assert.equal(doc.querySelector('[role="listbox"]'), null);
   assert.equal(doc.activeElement, trigger);
   assert.equal(page.requests.length, 0);
+});
+
+test("switching conversations while collection runs resets running state so returning shows 继续采集", async (t) => {
+  const page = await mount(t, {
+    extraConversations: [{
+      conversation: { id: 2, title: "另一个会话", state: "COMPLETED", activeRun: null, eventSequence: 1, fullAccess: false },
+      turns: [],
+      events: [],
+    }],
+  });
+  const doc = page.dom.window.document;
+  assert.ok([...doc.querySelectorAll("button")].some((button) => button.textContent === "取消采集"));
+  await page.click("另一个会话");
+  assert.equal(page.collectionSignal.aborted, true);
+  assert.equal(page.requests.length, 1);
+  // Switch back to the first conversation whose task is still AWAITING_BROWSER on the server.
+  const firstHistoryButton = [...doc.querySelectorAll(".conversation-history button")].find((button) => button.textContent.includes("新对话"));
+  assert.ok(firstHistoryButton);
+  await act(async () => { firstHistoryButton.click(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  assert.equal([...doc.querySelectorAll("button")].some((button) => button.textContent === "取消采集"), false,
+    "returning to the conversation must not stay stuck in running state");
+  assert.ok([...doc.querySelectorAll("button")].some((button) => button.textContent === "继续采集"));
+  await page.click("继续采集");
+  assert.equal(page.collections, 2, "the user can restart collection cleanly after switching back");
+});
+
+test("private mode localStorage errors do not crash assistant initialization or preference updates", async (t) => {
+  const page = await mount(t, { autoAsk: false, localStorageThrows: true });
+  const doc = page.dom.window.document;
+  const modeTrigger = doc.querySelector('button[aria-label="采集方式：自动"]');
+  assert.ok(modeTrigger);
+  await act(async () => { modeTrigger.click(); });
+  const options = [...doc.querySelectorAll('[role="option"]')];
+  await act(async () => { options[1].click(); });
+  assert.ok(doc.querySelector('button[aria-label="采集方式：我的 Chrome"]'));
+
+  const effortTrigger = doc.querySelector('button[aria-label^="模型与思考档位"]');
+  await act(async () => { effortTrigger.click(); });
+  const slider = doc.querySelector('input[type="range"]');
+  await act(async () => {
+    slider.value = "0";
+    slider.dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => { effortTrigger.click(); });
+  await page.click("我最新那份简历");
+  assert.equal(page.requests[0].body.reasoningEffort, "low");
+  assert.equal(page.requests[0].body.collectorMode, "chrome");
+});
+
+test("assistant analysis polling stops immediately on unmount with no further requests", async (t) => {
+  let unmounted = false;
+  let pollCallsAfterUnmount = 0;
+  let totalHistoryReads = 0;
+  const pendingAnalysis = {
+    id: 505, resumeId: 1, resumeTitle: "r", jobDescriptionId: 2, jobTitle: "j",
+    matchScore: null, status: "PENDING", createdAt: "2026-12-05T00:00:00",
+  };
+  const page = await mount(t, {
+    autoAsk: false,
+    resumeCount: 0,
+    onApiRequest: async (url, options) => {
+      if (url === "/api/resumes" && options?.method === "POST") return { id: 1, title: "示例简历", candidateName: "Arthur" };
+      if (url === "/api/job-descriptions" && options?.method === "POST") return { id: 2, title: "示例职位", companyName: "示例公司" };
+      if (url === "/api/analysis-histories/ai" && options?.method === "POST") return pendingAnalysis;
+      if (url === "/api/analysis-histories/505") {
+        totalHistoryReads += 1;
+        if (unmounted) pollCallsAfterUnmount += 1;
+        return pendingAnalysis;
+      }
+      return undefined;
+    },
+  });
+  await page.click("试试示例数据");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(totalHistoryReads >= 1);
+  unmounted = true;
+  await page.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  assert.equal(pollCallsAfterUnmount, 0, "analysis polling on assistant page must stop after unmount");
 });

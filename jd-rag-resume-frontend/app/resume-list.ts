@@ -2,7 +2,7 @@
 import type { Resume } from "./lib/api";
 
 /** What the backend's resume parser reads (ResumeController upload + Tika); kept in step with the file input. */
-export const RESUME_EXTENSIONS = ["pdf", "doc", "docx", "txt", "md"] as const;
+const RESUME_EXTENSIONS = ["pdf", "doc", "docx", "txt", "md"] as const;
 /** spring.servlet.multipart.max-file-size */
 export const RESUME_MAX_BYTES = 20 * 1024 * 1024;
 export const RESUME_ACCEPT = RESUME_EXTENSIONS.map((ext) => `.${ext}`).join(",");

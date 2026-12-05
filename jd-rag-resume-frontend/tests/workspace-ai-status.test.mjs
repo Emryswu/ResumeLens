@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import vm from "node:vm";
 import test from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { JSDOM } from "jsdom";
 import ts from "typescript";
+import * as runtimeMode from "../app/runtime-mode.ts";
 
+const require = createRequire(import.meta.url);
 const workspaceFile = fileURLToPath(new URL("../app/workspace/page.tsx", import.meta.url));
 const workspaceSource = readFileSync(workspaceFile, "utf8");
-const workspaceAst = ts.createSourceFile(workspaceFile, workspaceSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const sessionHookFile = fileURLToPath(new URL("../app/components/use-session-user.ts", import.meta.url));
+const sessionHookSource = readFileSync(sessionHookFile, "utf8");
 
 function walk(node, visitor) {
   visitor(node);
@@ -42,104 +49,224 @@ test("no AI status request anywhere in frontend app disables authentication", ()
   assert.ok(checked >= 2, "expected status requests in home and workspace");
 });
 
-function actualWorkspaceHandlers(context) {
-  let effect;
-  let login;
-  let helper;
-  walk(workspaceAst, (node) => {
-    if (ts.isCallExpression(node)
-        && node.expression.getText(workspaceAst) === "useEffect"
-        && node.arguments[0]?.getText(workspaceAst).includes("refreshSession()")) {
-      effect = node.arguments[0].getText(workspaceAst);
-    }
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "submitAuth") {
-      login = node.getText(workspaceAst);
-    }
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "loadAiStatus") {
-      helper = node.getText(workspaceAst);
-    }
-  });
-  assert.ok(effect, "workspace bootstrap effect not found");
-  assert.ok(login, "workspace login handler not found");
-  const javascript = ts.transpileModule(
-    [helper || "", "const workspaceEffect = " + effect + ";", login].join("\n"),
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }
-  ).outputText;
-  return vm.runInNewContext(javascript + "\n({ workspaceEffect, submitAuth })", context);
-}
+test("workspace reuses useSessionUser instead of duplicating refreshSession", () => {
+  assert.match(workspaceSource, /\buseSessionUser\b/);
+  assert.equal(workspaceSource.includes("refreshSession("), false);
+});
 
-function harness() {
+async function mountWorkspace(t) {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost:3000/workspace" });
+  const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT };
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
   let authorized = false;
   let resolveRefresh;
-  let latestStatus = null;
-  const status = {
+  let capturedSubmit;
+  let latestAiStatus = null;
+  const calls = [];
+  const expected = {
     mockEnabled: false,
     model: "test-model",
     pendingTimeoutMinutes: 37,
   };
-  const calls = [];
-  const noOp = () => {};
-  const context = {
-    window: {
-      location: { search: "" }, setTimeout: () => 1, clearTimeout: noOp,
-      addEventListener: noOp, removeEventListener: noOp,
+  const empty = () => null;
+
+  const api = {
+    AUTH_EXPIRED_EVENT: "jd-rag-auth-expired",
+    apiRequest: async (url, _request, options) => {
+      if (url === "/api/ai/status") {
+        calls.push({ url, auth: options?.auth });
+        if (!authorized || options?.auth === false) throw new Error("401");
+        return expected;
+      }
+      if (url.startsWith("/api/resumes") || url.startsWith("/api/job-descriptions") || url.startsWith("/api/analysis-histories")) {
+        return { content: [], totalElements: 0 };
+      }
+      throw new Error("unexpected request: " + url);
     },
-    URLSearchParams, AUTH_EXPIRED_EVENT: "auth-expired",
-    chooseResume: noOp, chooseJob: noOp, clearAuthenticatedView: noOp,
-    setError: noOp, setToken: noOp, setUser: noOp, setNotice: noOp,
-    setBusy: noOp, setAnalysis: noOp, setMatchMode: noOp,
-    reportRequestError: (error) => { throw error; },
     getAuthSessionId: () => 4,
     isAuthSessionCurrent: (session) => session === 4,
-    loadWorkspace: async () => {},
-    setAiStatus: (next) => { latestStatus = next; },
+    logoutSession: async () => {},
     refreshSession: () => new Promise((resolve) => { resolveRefresh = resolve; }),
-    signInRequest: async () => ({ accessToken: "valid-token", user: { id: 7, displayName: "Arthur" } }),
     setAccessToken: () => { authorized = true; },
-    apiRequest: async (url, request, options) => {
-      if (url !== "/api/ai/status") throw new Error("unexpected request: " + url);
-      calls.push({ url, auth: options?.auth });
-      if (!authorized || options?.auth === false) throw new Error("401");
-      return status;
-    },
-    authMode: "login",
-    auth: { username: "Arthur", password: "test" },
+    visibleApiErrorMessage: (error) => (error instanceof Error ? error.message : "err"),
   };
+
+  const sessionHookExports = {};
+  const sessionHookCode = ts.transpileModule(sessionHookSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(sessionHookCode, {
+    exports: sessionHookExports,
+    window: dom.window,
+    require(id) {
+      if (id === "react") return require(id);
+      if (id === "next/navigation") return { useRouter: () => ({ replace() {} }) };
+      if (id.endsWith("/lib/api")) return api;
+      if (id.endsWith("/workspace-nav")) return { HOME_PATH: "/" };
+      throw new Error("unexpected session hook import: " + id);
+    },
+  });
+
+  const workspaceExports = {};
+  const workspaceCode = ts.transpileModule(workspaceSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(workspaceCode, {
+    exports: workspaceExports,
+    window: dom.window,
+    URLSearchParams,
+    require(id) {
+      if (id === "react" || id === "react/jsx-runtime") return require(id);
+      if (id === "lucide-react") return new Proxy({}, { get: () => empty });
+      if (id === "../components/use-session-user") return sessionHookExports;
+      if (id === "../components/LoginPage") {
+        return {
+          LoginPage: ({ onSubmit, runtimeLabel }) => {
+            capturedSubmit = onSubmit;
+            return React.createElement("div", { "data-runtime": runtimeLabel }, "login");
+          },
+        };
+      }
+      if (id === "../components/AppShell") return { AppShell: ({ children }) => React.createElement("div", null, children) };
+      if (id === "../components/workspace/MatchReportSection") {
+        return {
+          MatchReportSection: ({ aiStatus }) => {
+            latestAiStatus = aiStatus;
+            return null;
+          },
+        };
+      }
+      if (id.startsWith("../components/")) return new Proxy({}, { get: () => empty });
+      if (id === "../lib/api") return api;
+      if (id === "../runtime-mode") return runtimeMode;
+      if (id === "../sign-in") return { signInRequest: async () => ({ accessToken: "valid-token", user: { id: 7, displayName: "Arthur" } }) };
+      if (id === "../view-states") return { reportPanelState: () => "empty" };
+      if (id === "../workbench") return { EMPTY_PASTE_JOB: {}, workbenchAction: () => ({ kind: "analyze" }) };
+      if (id === "../workspace-nav") return { hashForView: () => "#match", navLabel: () => "匹配", viewFromHash: () => "match" };
+      if (id === "./use-saved-jobs") return { useSavedJobs: () => ({ savedJobs: [], clearSavedJobs() {}, toggleBookmark() {} }) };
+      if (id === "./use-history-library") {
+        return {
+          useHistoryLibrary: () => ({
+            history: [], setHistory() {}, historyRange: "all", setHistoryRange() {},
+            historySavedOnly: false, setHistorySavedOnly() {}, historyLoadingMore: false,
+            effectiveHistoryTotal: 0, visibleHistory: [], hasMoreHistory: false,
+            applyInitialHistory() {}, resetHistory() {}, loadMoreHistory: async () => {},
+          }),
+        };
+      }
+      if (id === "./use-job-ranking") {
+        return {
+          useJobRanking: () => ({
+            jobsLoadingMore: false, jobSort: "recent", setJobSort() {}, jobFilter: "all", setJobFilter() {},
+            jobLatestAnalyses: [], setJobLatestAnalyses() {}, jobAnalysesStatus: "idle", setJobAnalysesStatus() {},
+            jobAnalysesResumeId: null, setJobAnalysesResumeId() {}, jobAnalysesError: "",
+            jobSemanticMatches: [], jobSemanticStatus: "idle", jobSemanticError: "",
+            topMatchCount: 5, setTopMatchCount() {},
+            loadJobAnalyses: async () => {}, loadSemanticMatches: async () => null,
+            loadMoreJobs: async () => {}, loadAllJobsForRanking: async () => {},
+            invalidateSemanticMatches() {}, resetForResumeChange() {}, resetAllRanking() {},
+            jobAnalysesLoading: false, jobAnalysisDataReady: false, jobSemanticDataReady: false,
+            jobAnalysisDataRequired: false, jobSemanticDataRequired: false,
+            latestAnalysisByJob: new Map(), semanticSimilarityByJob: new Map(),
+            visibleJobs: [], libraryRankingReady: true, libraryJobs: [],
+          }),
+        };
+      }
+      if (id === "./use-library-editors") {
+        return {
+          useLibraryEditors: () => ({
+            file: null, editingResumeId: null, resumeForm: {}, showResumeEditor: false, resumeDragging: false,
+            setResumeDragging() {}, pickResumeFile() {}, chooseFile() {}, openPasteResume() {}, fillSampleForms() {},
+            resetResumeEditor() {}, saveResume: async () => {}, setResumeForm() {}, beginEditResume: async () => {},
+            deleteResume: async () => {}, showJobEditor: false, editingJobId: null, jobForm: {},
+            showBulkImport: false, bulkImportText: "", resetJobEditor() {}, setShowJobEditor() {},
+            setShowBulkImport() {}, saveJob: async () => {}, setJobForm() {}, setBulkImportText() {},
+            bulkImportJobs: async () => {}, beginEditJob: async () => {}, deleteJob: async () => {},
+            applySampleDrafts() {}, resetAllEditors() {},
+          }),
+        };
+      }
+      if (id === "./use-workspace-selection") {
+        return {
+          emptySlotDefaults: () => ({}),
+          useWorkspaceSelection: () => ({
+            selectedResumeId: "", selectedJobId: "",
+            selectResume() {}, selectJob() {}, currentSelection: () => ({ resumeId: "", jobId: "" }),
+          }),
+        };
+      }
+      if (id === "./use-analysis-runner") {
+        return {
+          useAnalysisRunner: ({ aiStatus }) => {
+            latestAiStatus = aiStatus;
+            return {
+              reportFetchError: null, retryReportFetch() {}, clearReportFetchError() {},
+              runAnalysis: async () => {}, startFromWorkbench: async () => {},
+              saveSampleAndAnalyze: async () => {}, runTopMatchesAnalysis: async () => {},
+              openHistoryReport() {}, exportMarkdown() {}, exportPdf() {},
+            };
+          },
+        };
+      }
+      if (id === "./workspace-helpers") return { HISTORY_PAGE_SIZE: 20, JOB_PAGE_SIZE: 50, VIEW_SUBTITLES: { match: "" } };
+      throw new Error("unexpected workspace import: " + id);
+    },
+  });
+
+  const root = createRoot(dom.window.document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => { root.unmount(); });
+    dom.window.close();
+    globalThis.window = previous.window;
+    globalThis.document = previous.document;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act;
+  });
+
+  await act(async () => { root.render(React.createElement(workspaceExports.default)); });
   return {
-    context, calls,
-    restore() {
-      assert.ok(resolveRefresh, "the effect must call refreshSession()");
-      authorized = true;
-      resolveRefresh({ accessToken: "valid-token", user: { id: 7, displayName: "Arthur" } });
+    calls,
+    expected,
+    get latestAiStatus() { return latestAiStatus; },
+    async restore(session) {
+      assert.ok(resolveRefresh, "useSessionUser must call refreshSession()");
+      if (session) authorized = true;
+      await act(async () => {
+        resolveRefresh(session);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
     },
-    get latestStatus() { return latestStatus; },
-    expected: status,
+    async submitLogin() {
+      assert.ok(capturedSubmit, "LoginPage must receive onSubmit");
+      await act(async () => {
+        await capturedSubmit({ preventDefault() {} });
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    },
   };
 }
 
-async function flushRequests() {
-  await new Promise((resolve) => setImmediate(resolve));
-}
-
-test("workspace restores login before reading AI status and receives runtime/timeout settings", async () => {
-  const app = harness();
-  const { workspaceEffect } = actualWorkspaceHandlers(app.context);
-  const cleanup = workspaceEffect();
+test("workspace restores login before reading AI status and receives runtime/timeout settings", async (t) => {
+  const app = await mountWorkspace(t);
   assert.equal(app.calls.length, 0, "do not request auth-only status before refresh succeeds");
-  app.restore();
-  await flushRequests();
+  await app.restore({ accessToken: "valid-token", user: { id: 7, displayName: "Arthur" } });
   assert.equal(app.calls.length, 1);
   assert.equal(app.calls[0].auth, undefined);
-  assert.deepEqual(JSON.parse(JSON.stringify(app.latestStatus)), app.expected);
-  cleanup();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.latestAiStatus)), app.expected);
 });
 
-test("workspace direct sign-in also receives AI status with its access token", async () => {
-  const app = harness();
-  const { submitAuth } = actualWorkspaceHandlers(app.context);
-  await submitAuth({ preventDefault() {} });
-  await flushRequests();
+test("workspace direct sign-in also receives AI status with its access token", async (t) => {
+  const app = await mountWorkspace(t);
+  await app.restore(null);
+  assert.equal(app.calls.length, 0);
+  await app.submitLogin();
   assert.equal(app.calls.length, 1);
   assert.equal(app.calls[0].auth, undefined);
-  assert.deepEqual(JSON.parse(JSON.stringify(app.latestStatus)), app.expected);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.latestAiStatus)), app.expected);
 });

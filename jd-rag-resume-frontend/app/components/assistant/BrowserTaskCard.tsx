@@ -33,11 +33,13 @@ export function BrowserTaskCard({ task, progress, facts, outcome, active, runnin
   const waiting = active && !outcome;
   const running = waiting && collecting;
   const [now, setNow] = useState(0);
+  const expired = waiting && task.expiresAt > 0 && now > 0 && task.expiresAt <= now;
+  const trackExpiry = waiting && task.expiresAt > 0 && !expired;
   useEffect(() => {
+    if (!trackExpiry) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
-  const expired = now > 0 && task.expiresAt <= now;
+  }, [trackExpiry]);
   const detailTask = task.action === "verifyBossJob";
   const keyword = String(task.command.keyword ?? "");
   const city = String(task.command.city ?? "");

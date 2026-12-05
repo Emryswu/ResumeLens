@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest, visibleApiErrorMessage } from "../../lib/api";
+import { readStorageItem, writeStorageItem } from "../../safe-storage";
 
 type Catalog = {
   enabled: boolean;
@@ -14,8 +15,7 @@ const EMPTY: Catalog = { enabled: false, connected: false, models: [] };
 export function useLocalChatGptModels(userId: number) {
   const key = `resumelens-chatgpt-model:${userId}`;
   const [catalog, setCatalog] = useState<Catalog>(EMPTY);
-  const [selected, setSelected] = useState(() =>
-    typeof window === "undefined" ? "" : window.localStorage.getItem(key) ?? "");
+  const [selected, setSelected] = useState(() => readStorageItem(key) ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const request = useRef(0);
@@ -52,7 +52,7 @@ export function useLocalChatGptModels(userId: number) {
       }
       // Preserve a chosen subscription model across reloads, even if temporarily
       // unavailable. Never silently revert to the separately billed API.
-      window.localStorage.setItem(key, slug);
+      writeStorageItem(key, slug);
       setSelected(slug);
     } catch (reason) {
       setError(visibleApiErrorMessage(reason, "切换模型失败") ?? "");

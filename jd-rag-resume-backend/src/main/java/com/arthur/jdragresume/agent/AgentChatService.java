@@ -149,7 +149,7 @@ public class AgentChatService {
         } catch (TaskRejectedException ex) {
             rateLimiter.release(rateLimitKey);
             conversations.fail(run, "AGENT_BUSY", "助手队列已满，本轮未执行");
-            throw new BusinessException("AGENT_BUSY", "assistant is busy, please retry shortly");
+            throw new BusinessException("AGENT_BUSY", "assistant is busy, please retry shortly", ex);
         } catch (RuntimeException | Error ex) {
             rateLimiter.release(rateLimitKey);
             conversations.fail(run, "AGENT_INTERNAL_ERROR", "助手执行失败，可以继续提问");
@@ -169,35 +169,41 @@ public class AgentChatService {
     private void runTurn(SseEmitter emitter, AtomicBoolean disconnected, ConversationStore.Run run,
                          TranscriptPolicy.Approval approval, TranscriptPolicy.BrowserReport browserReport,
                          AgentToolContext context, boolean includeTrace, ReasoningEffort reasoningEffort, AgentLoop turnLoop) {
-        // Metered outside the durable sink: the raw DoneEvent is observed before it is reduced for storage.
-        AgentEventSink sink = metrics.sink(new AgentEventSink() {
-            @Override public void checkpoint(List<AgentMessage> messages, String summary) {
-                conversations.checkpoint(run, messages, summary);
-            }
-            @Override public void emit(String event, Object payload) {
-                if (payload instanceof AgentLoop.DoneEvent done) {
-                    Map<String, Object> terminal = new java.util.LinkedHashMap<>();
-                    terminal.put("state", done.state());
-                    terminal.put("steps", done.steps());
-                    if (done.trace() != null) terminal.put("trace", done.trace());
-                    payload = terminal;
-                }
-                var saved = conversations.emit(run, event, payload);
-                send(emitter, disconnected, saved);
-            }
-        });
         try {
+            ConversationStore.Run started = conversations.beginExecution(run, properties.getTurnTimeoutSeconds() * 1000L);
+            ConversationStore.Run activeRun = started != null ? started : run;
+            AgentToolContext activeContext = activeRun == run
+                    ? context
+                    : new AgentToolContext(context.user(), activeRun, context.collectorMode());
+            // Metered outside the durable sink: the raw DoneEvent is observed before it is reduced for storage.
+            AgentEventSink sink = metrics.sink(new AgentEventSink() {
+                @Override public void checkpoint(List<AgentMessage> messages, String summary) {
+                    conversations.checkpoint(activeRun, messages, summary);
+                }
+                @Override public void emit(String event, Object payload) {
+                    if (payload instanceof AgentLoop.DoneEvent done) {
+                        Map<String, Object> terminal = new java.util.LinkedHashMap<>();
+                        terminal.put("state", done.state());
+                        terminal.put("steps", done.steps());
+                        if (done.trace() != null) terminal.put("trace", done.trace());
+                        payload = terminal;
+                    }
+                    var saved = conversations.emit(activeRun, event, payload);
+                    send(emitter, disconnected, saved);
+                }
+            });
             // The accepted input is an event too, so live and restored turns have identical inputs.
-            ConversationStore.Event acceptedEvent = run.acceptedEvent() != null
-                    ? run.acceptedEvent()
-                    : conversations.latestEvent(run.userId(), run.conversationId()).orElse(null);
+            ConversationStore.Event acceptedEvent = activeRun.acceptedEvent() != null
+                    ? activeRun.acceptedEvent()
+                    : conversations.latestEvent(activeRun.userId(), activeRun.conversationId()).orElse(null);
             if (acceptedEvent != null) {
                 send(emitter, disconnected, acceptedEvent);
             }
-            String question = latestUserQuestion(run.input().messages());
+            String question = latestUserQuestion(activeRun.input().messages());
             var memories = memoryService.rememberAndRecall(question, approval == null && browserReport == null);
-            turnLoop.run(run.input(), approval, context, sink, () -> !conversations.isCurrent(run), run.acceptedAt(),
-                    new AgentLoop.TurnOptions(run.summary(), memories, includeTrace, browserReport, reasoningEffort));
+            turnLoop.run(activeRun.input(), approval, activeContext, sink, () -> !conversations.isCurrent(activeRun),
+                    activeRun.acceptedAt(),
+                    new AgentLoop.TurnOptions(activeRun.summary(), memories, includeTrace, browserReport, reasoningEffort));
         } catch (AgentEventSink.ClientGoneException ex) {
             log.info("agent run {} no longer owns its lease", run.runId());
         } catch (Throwable ex) {

@@ -177,12 +177,12 @@ public class AiClient {
         } catch (BusinessException ex) {
             throw ex;
         } catch (HttpTimeoutException ex) {
-            throw new BusinessException("AI_TIMEOUT", "AI service timed out");
+            throw new BusinessException("AI_TIMEOUT", "AI service timed out", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("AI_REQUEST_INTERRUPTED", "AI request was interrupted");
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "AI request was interrupted", ex);
         } catch (Exception ex) {
-            throw new BusinessException("AI_REQUEST_ERROR", "failed to call AI service");
+            throw new BusinessException("AI_REQUEST_ERROR", "failed to call AI service", ex);
         }
     }
 

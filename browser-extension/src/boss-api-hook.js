@@ -13,6 +13,9 @@
   const LIST_API_PATHS = Object.freeze(["/wapi/zpgeek/search/joblist.json"]);
   const MAX_ENTRIES = 10;
   const MAX_BODY_CHARS = 1_000_000;
+  const { defineProperty, freeze, getOwnPropertyDescriptor } = Object;
+  const activeBuffers = new WeakMap();
+  const ownedGetters = new WeakSet();
 
   /**
    * Runs in the page's own JavaScript world at document_start, before BOSS's scripts, and only
@@ -25,24 +28,51 @@
    * drains it; only the path is kept, never the query string with the user's search.
    */
   function install(win) {
-    if (!win || win[BUFFER_KEY]) return;
+    if (!win || (typeof win !== "object" && typeof win !== "function")) return;
+    if (activeBuffers.has(win)) return;
     const entries = [];
     const restorers = [];
     let active = true;
-    Object.defineProperty(win, BUFFER_KEY, {
-      configurable: true,
-      value: Object.freeze({
-        drain: () => entries.splice(0),
-        stop() {
-          // Cleanup can be repeated after a later task installed its own hook.
-          if (!active) return;
-          active = false;
-          entries.length = 0;
-          restorers.forEach((restore) => restore());
-          delete win[BUFFER_KEY];
-        },
-      }),
+    const controller = freeze({
+      drain: () => entries.splice(0),
+      stop() {
+        // Cleanup can be repeated after a later task installed its own hook.
+        if (!active) return;
+        active = false;
+        entries.length = 0;
+        restorers.forEach((restore) => restore());
+        if (activeBuffers.get(win) === controller) activeBuffers.delete(win);
+      },
     });
+    const descriptor = getOwnPropertyDescriptor(win, BUFFER_KEY);
+    if (descriptor && ownedGetters.has(descriptor.get)) {
+      activeBuffers.set(win, controller);
+    } else if (!descriptor || descriptor.configurable) {
+      const get = () => activeBuffers.get(win);
+      ownedGetters.add(get);
+      try {
+        defineProperty(win, BUFFER_KEY, {
+          configurable: false,
+          enumerable: false,
+          get,
+        });
+      } catch {
+        return;
+      }
+      activeBuffers.set(win, controller);
+    } else if (descriptor.writable) {
+      try {
+        defineProperty(win, BUFFER_KEY, {
+          value: controller,
+          writable: false,
+        });
+      } catch {
+        return;
+      }
+      activeBuffers.set(win, controller);
+    } else {
+      return;
+    }
 
     const pageHref = () => (win.location && win.location.href) || undefined;
     const record = (path, body) => {

@@ -57,7 +57,7 @@ public class AiAnalysisService {
         } catch (RuntimeException ex) {
             historyUpdateService.failIfPendingAndRefund(
                     saved.getId(), "AI analysis failed: task queue is full", "ANALYSIS_QUEUE_FULL");
-            throw new BusinessException("ANALYSIS_QUEUE_FULL", "AI analysis task queue is full, please retry later");
+            throw new BusinessException("ANALYSIS_QUEUE_FULL", "AI analysis task queue is full, please retry later", ex);
         }
         return new Submission(AnalysisHistoryResponse.from(saved), false);
     }

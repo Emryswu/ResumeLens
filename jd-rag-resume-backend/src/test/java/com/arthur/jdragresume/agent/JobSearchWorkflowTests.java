@@ -660,4 +660,19 @@ class JobSearchWorkflowTests {
                 "{\"keyword\":\"Java\",\"city\":\"深圳\",\"maxPages\":1}")).contains("提前收尾"));
     }
 
+    @Test
+    void outOfCityAlreadyFullJobDoesNotCountAsQualifiedEvenWhenFindingsHaveNoHardBlock() {
+        JobSearchContext shenzhen = JobSearchContext.empty()
+                .patch(mapper.createObjectNode().put("city", "深圳"));
+        List<AgentMessage> log = new ArrayList<>(List.of(AgentMessage.user("找深圳 Java 实习")));
+        verify(log, "v7", 7, "{\"tool\":\"verify_boss_job\",\"ok\":true,\"untrusted_data\":{\"jobId\":7,"
+                + "\"location\":\"上海·浦东新区·张江\",\"captureDepth\":\"FULL\",\"verificationStatus\":\"ALREADY_FULL\"}}");
+        check(log, "c7", 7, true, false, true, false);
+        var progress = JobSearchWorkflow.inspect(log, mapper, shenzhen);
+        assertEquals(List.of(7L), progress.verifiedIds());
+        assertTrue(progress.qualifiedIds().isEmpty());
+        assertTrue(progress.unknownIds().isEmpty());
+        assertFalse(progress.reachedTarget());
+    }
+
 }

@@ -79,7 +79,7 @@ public class ResumeTextExtractor {
                 throw tooLong();
             }
             log.warn("Failed to parse uploaded resume with extension {}: {}", extension, LogSafe.describe(ex));
-            throw new BusinessException("RESUME_PARSE_FAILED", "无法读取简历文件内容，请确认文件未损坏或加密，也可以直接粘贴简历正文");
+            throw new BusinessException("RESUME_PARSE_FAILED", "无法读取简历文件内容，请确认文件未损坏或加密，也可以直接粘贴简历正文", ex);
         }
     }
 

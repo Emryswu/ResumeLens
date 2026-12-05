@@ -121,7 +121,8 @@ public class SemanticEmbeddingService {
             log.error("Failed to build semantic-ranking embeddings {}", LogSafe.describe(ex));
             throw new BusinessException(
                     "SEMANTIC_EMBEDDING_FAILED",
-                    "semantic ranking embedding is temporarily unavailable"
+                    "semantic ranking embedding is temporarily unavailable",
+                    ex
             );
         }
     }

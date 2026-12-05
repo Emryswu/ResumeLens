@@ -25,8 +25,10 @@ import {
   type AgentChatState,
   type AgentConfirmation,
   type AgentTurn,
+  type BrowserTaskOutcome,
   type ReasoningEffort,
 } from "./agent-stream";
+import { readStorageItem, writeStorageItem } from "./safe-storage";
 import { runExtensionCollect } from "./extension-collect";
 import { COLLECTOR_OPTIONS, collectorStorageKey, readCollectorModes, type CollectorMode } from "./collector-mode";
 import { assistantInput, FULL_ACCESS } from "./full-access";
@@ -187,11 +189,11 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
   const closeProcess = useCallback(() => setProcessTurn(null), []);
   const [draft, setDraft] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() =>
-    typeof window === "undefined" ? "high" : savedReasoningEffort(window.localStorage.getItem(REASONING_EFFORT_KEY)));
-  const [gptEffort, setGptEffort] = useState<string | null>(() => typeof window === "undefined" ? null : window.localStorage.getItem("resumelens-chatgpt-reasoning-effort"));
+    savedReasoningEffort(readStorageItem(REASONING_EFFORT_KEY)));
+  const [gptEffort, setGptEffort] = useState<string | null>(() => readStorageItem("resumelens-chatgpt-reasoning-effort"));
   const selectedEffort = chatGpt.selected ? subscriptionEffort(chatGpt.selected, gptEffort) : reasoningEffort;
-  const [collectorModes, setCollectorModes] = useState<Record<number, CollectorMode>>(() => typeof window === "undefined"
-    ? {} : readCollectorModes(window.localStorage.getItem(collectorStorageKey(user.id))));
+  const [collectorModes, setCollectorModes] = useState<Record<number, CollectorMode>>(() =>
+    readCollectorModes(readStorageItem(collectorStorageKey(user.id))));
   const conversationId = snapshot.detail?.conversation.id;
   const collectorMode = conversationId == null ? "auto" : collectorModes[conversationId] ?? "auto";
   const fullAccess = snapshot.detail?.conversation.fullAccess === true;
@@ -200,30 +202,62 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
   const [sampleRun, setSampleRun] = useState<SampleRun | null>(null);
   const [analyses, setAnalyses] = useState<Record<number, Analysis>>({});
   const followedRef = useRef<Set<number>>(new Set());
+  const mountedRef = useRef(true);
+  const analysisPollAbortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  /** Aborting it cancels the browser task in progress (the user's 取消, 新对话, or leaving the page). */
+  /** Aborting it cancels the browser task in progress (the user's 取消, 新对话, 切换会话, or leaving the page). */
   const browserAbortRef = useRef<AbortController | null>(null);
   const browserTaskRef = useRef<string | null>(null);
+  /** The task this page is running; {@code auto} when it started it without a click (完全访问). */
+  const [browserRunning, setBrowserRunning] = useState<{ conversationId: number; taskId: string; auto: boolean } | null>(null);
   const stateRef = useRef<AgentChatState>(state);
   useEffect(() => {
     stateRef.current = state;
   });
 
-  async function newConversation() {
+  const resetLocalBrowserTask = useCallback(() => {
     browserTaskRef.current = null;
-    browserAbortRef.current?.abort();
+    const controller = browserAbortRef.current;
+    browserAbortRef.current = null;
+    controller?.abort();
+    setBrowserRunning(null);
+  }, []);
+
+  const prevConversationIdRef = useRef<number | undefined>(conversationId);
+  useEffect(() => {
+    const prev = prevConversationIdRef.current;
+    prevConversationIdRef.current = conversationId;
+    if (prev !== undefined && prev !== conversationId) {
+      resetLocalBrowserTask();
+      setProcessTurn(null);
+    }
+  }, [conversationId, resetLocalBrowserTask]);
+
+  async function newConversation() {
+    resetLocalBrowserTask();
     setProcessTurn(null);
     await session.create();
   }
 
   function switchConversation(id: number) {
-    browserTaskRef.current = null;
-    browserAbortRef.current?.abort();
+    resetLocalBrowserTask();
     setProcessTurn(null);
     void session.select(id);
   }
 
+  function deleteConversation(id: number) {
+    if (id === conversationId) {
+      resetLocalBrowserTask();
+      setProcessTurn(null);
+    }
+    void session.remove(id);
+  }
+
   useEffect(() => {
+    mountedRef.current = true;
+    const pollController = new AbortController();
+    analysisPollAbortRef.current = pollController;
+    const followed = followedRef.current;
     let active = true;
     const sessionId = getAuthSessionId();
     void apiRequest<PageData<Resume>>("/api/resumes?size=1")
@@ -235,9 +269,15 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
       });
     return () => {
       active = false;
+      mountedRef.current = false;
+      pollController.abort();
+      if (analysisPollAbortRef.current === pollController) analysisPollAbortRef.current = null;
+      followed.clear();
       // Detach collection locally; the persisted task remains available for explicit continuation.
       browserTaskRef.current = null;
-      browserAbortRef.current?.abort();
+      const browserController = browserAbortRef.current;
+      browserAbortRef.current = null;
+      browserController?.abort();
     };
   }, []);
 
@@ -249,19 +289,26 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
   useEffect(() => {
     const started = state.turns.map((turn) => turn.analysisId);
     if (sampleRun?.status === "started") started.push(sampleRun.analysisId);
+    const signal = analysisPollAbortRef.current?.signal;
     for (const id of started) {
       if (!id || followedRef.current.has(id)) continue;
       followedRef.current.add(id);
       const sessionId = getAuthSessionId();
-      void apiRequest<Analysis>(`/api/analysis-histories/${id}`)
-        .then((initial) => pollAnalysisUntilSettled(initial, {
-          fetchById: (analysisId) => apiRequest<Analysis>(`/api/analysis-histories/${analysisId}`),
-          timeoutMs: analysisPollTimeoutMs(aiStatus?.pendingTimeoutMinutes),
-          onProgress: (current) => {
-            if (isAuthSessionCurrent(sessionId)) setAnalyses((previous) => ({ ...previous, [id]: current }));
-          },
-          shouldContinue: () => isAuthSessionCurrent(sessionId),
-        }))
+      void apiRequest<Analysis>(`/api/analysis-histories/${id}`, { signal })
+        .then((initial) => {
+          if (!mountedRef.current || signal?.aborted || !isAuthSessionCurrent(sessionId)) return;
+          return pollAnalysisUntilSettled(initial, {
+            fetchById: (analysisId, pollSignal) => apiRequest<Analysis>(`/api/analysis-histories/${analysisId}`, { signal: pollSignal }),
+            timeoutMs: analysisPollTimeoutMs(aiStatus?.pendingTimeoutMinutes),
+            signal,
+            onProgress: (current) => {
+              if (mountedRef.current && !signal?.aborted && isAuthSessionCurrent(sessionId)) {
+                setAnalyses((previous) => ({ ...previous, [id]: current }));
+              }
+            },
+            shouldContinue: () => mountedRef.current && isAuthSessionCurrent(sessionId),
+          });
+        })
         .catch(() => {
           // The report link still works; the inline status just stops updating.
         });
@@ -269,25 +316,40 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
   }, [state.turns, sampleRun, aiStatus]);
 
   const send = useCallback((body: ReturnType<typeof nextRequest>) => session.send(body, selectedEffort, collectorMode, chatGpt.selected || undefined), [session, selectedEffort, collectorMode, chatGpt.selected]);
-  /** The task this page is running; {@code auto} when it started it without a click (完全访问). */
-  const [browserRunning, setBrowserRunning] = useState<{ taskId: string; auto: boolean } | null>(null);
 
   async function continueBrowser(auto = false) {
     const task = state.pendingBrowser;
-    if (!task || state.busy || browserTaskRef.current === task.taskId) return;
+    const taskConversationId = conversationId;
+    if (!task || taskConversationId == null || state.busy || browserTaskRef.current === task.taskId) return;
     browserTaskRef.current = task.taskId;
     const controller = new AbortController();
     browserAbortRef.current = controller;
     const sessionId = getAuthSessionId();
-    setBrowserRunning({ taskId: task.taskId, auto });
-    const outcome = await runExtensionCollect({ task, target: window, signal: controller.signal,
-      onProgress: (progress) => {
-        if (isAuthSessionCurrent(sessionId) && browserTaskRef.current === task.taskId) dispatchProgress({ type: "browser_progress", progress });
-      },
-    });
-    if (browserTaskRef.current !== task.taskId || !isAuthSessionCurrent(sessionId)) return;
-    browserTaskRef.current = null;
-    setBrowserRunning(null);
+    setBrowserRunning({ conversationId: taskConversationId, taskId: task.taskId, auto });
+    let outcome: BrowserTaskOutcome;
+    let stillOwned = false;
+    try {
+      outcome = await runExtensionCollect({
+        task,
+        target: window,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (isAuthSessionCurrent(sessionId) && browserAbortRef.current === controller) {
+            dispatchProgress({ type: "browser_progress", progress });
+          }
+        },
+      });
+      stillOwned = browserAbortRef.current === controller
+        && browserTaskRef.current === task.taskId
+        && isAuthSessionCurrent(sessionId);
+    } finally {
+      if (browserAbortRef.current === controller) {
+        browserAbortRef.current = null;
+        browserTaskRef.current = null;
+        setBrowserRunning(null);
+      }
+    }
+    if (!stillOwned) return;
     const current = stateRef.current;
     if (!current.busy && current.pendingBrowser?.taskId === task.taskId) await send(nextRequest(current, { browser: outcome }));
   }
@@ -353,8 +415,11 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
     }
   }
 
+  const activeBrowserRunning = browserRunning != null && conversationId != null && browserRunning.conversationId === conversationId
+    ? browserRunning
+    : null;
   const input = assistantInput(state, { loading: snapshot.loading, error: !!snapshot.error,
-    autoRunningTaskId: browserRunning?.auto ? browserRunning.taskId : null });
+    autoRunningTaskId: activeBrowserRunning?.auto ? activeBrowserRunning.taskId : null });
   const inputLocked = input.sendLocked;
   const canRetry = retryRequest(state) != null;
   const baseModel = modelDisplayName(aiStatus?.model);
@@ -373,10 +438,10 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
   }
   function changeEffort(effort: ReasoningEffort) {
     if (chatGpt.selected) {
-      window.localStorage.setItem("resumelens-chatgpt-reasoning-effort", effort);
+      writeStorageItem("resumelens-chatgpt-reasoning-effort", effort);
       setGptEffort(effort);
     } else {
-      window.localStorage.setItem(REASONING_EFFORT_KEY, effort);
+      writeStorageItem(REASONING_EFFORT_KEY, effort);
       setReasoningEffort(effort);
     }
   }
@@ -408,7 +473,7 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
             <button type="button" className="ghost compact" aria-current={item.id === snapshot.detail?.conversation.id ? "true" : undefined}
               onClick={() => switchConversation(item.id)}>{item.title}{item.activeRun ? " · 运行中" : ""}</button>
             <button type="button" className="ghost compact" aria-label={`删除会话 ${item.title}`} disabled={item.activeRun != null}
-              onClick={() => void session.remove(item.id)}>删除</button>
+              onClick={() => deleteConversation(item.id)}>删除</button>
           </div>)}
         </nav>
         {snapshot.loading && <p role="status">正在读取会话…</p>}
@@ -469,7 +534,7 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
               pendingBrowser={index === state.turns.length - 1 ? state.pendingBrowser : null}
               onCancelBrowser={() => browserAbortRef.current?.abort()}
               onContinueBrowser={() => void continueBrowser()}
-              browserRunning={browserRunning != null && browserRunning.taskId === turn.browserTask?.taskId}
+              browserRunning={activeBrowserRunning != null && activeBrowserRunning.taskId === turn.browserTask?.taskId}
               analysis={turn.analysisId ? analyses[turn.analysisId] : undefined}
               onDecide={decide}
               onRetry={index === state.turns.length - 1 && canRetry ? retry : undefined}
@@ -505,7 +570,7 @@ function Assistant({ user, onLogout: logout, aiStatus }: { user: User; onLogout:
               value={collectorMode} options={COLLECTOR_OPTIONS} disabled={inputLocked || conversationId == null}
               onChange={(mode) => {
                 const next = { ...collectorModes, [conversationId!]: mode };
-                window.localStorage.setItem(collectorStorageKey(user.id), JSON.stringify(next));
+                writeStorageItem(collectorStorageKey(user.id), JSON.stringify(next));
                 setCollectorModes(next);
               }}
               extra={<button type="button" className="choice-menu-switch" role="switch" aria-checked={fullAccess}

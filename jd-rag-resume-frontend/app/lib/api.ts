@@ -1,4 +1,5 @@
 /** Shared API client and domain types for ResumeLens. */
+import { removeStorageItem } from "../safe-storage.ts";
 
 export type User = { id: number; username: string; displayName: string; email: string };
 
@@ -100,7 +101,7 @@ export type AuthResponse = {
   user: User;
 };
 
-export const API_PREFIX = "/api/backend";
+const API_PREFIX = "/api/backend";
 export const AUTH_EXPIRED_EVENT = "jd-rag-auth-expired";
 /** Raised when a request outlived the login session it was issued under. */
 export const AUTH_SESSION_CHANGED_CODE = "AUTH_SESSION_CHANGED";
@@ -416,9 +417,8 @@ function notifyAuthExpired(expectedSessionId?: number) {
 }
 
 function removeLegacyAuthStorage() {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem("jd-rag-token");
-  localStorage.removeItem("jd-rag-user");
+  removeStorageItem("jd-rag-token");
+  removeStorageItem("jd-rag-user");
 }
 
 /** Parse JSON array or NDJSON / multi-object text into JobDraft list for bulk import. */
