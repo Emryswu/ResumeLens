@@ -2,8 +2,6 @@ package com.arthur.jdragresume.agent;
 
 import org.junit.jupiter.api.Test;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -46,7 +44,7 @@ class ToolCallIdsTests {
 
     /** Every reply must pass through ToolCallIds before AgentLoop reads or stores its calls. */
     @Test void everyModelCallInAgentLoopGoesThroughToolCallIds() throws Exception {
-        String source = Files.readString(Path.of("src/main/java/com/arthur/jdragresume/agent/AgentLoop.java"));
+        String source = AgentSources.excluding("ShortTermMemory.java");
         long calls = Pattern.compile("\\bmodel\\.next\\(").matcher(source).results().count();
         long wrapped = Pattern.compile("ToolCallIds\\.uniqueAgainst\\(transcript,\\s*model\\.next\\(")
                 .matcher(source).results().count();
