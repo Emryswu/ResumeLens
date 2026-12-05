@@ -8,6 +8,7 @@ import com.arthur.jdragresume.dto.job.JobDescriptionResponse;
 import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.exception.ResourceNotFoundException;
 import com.arthur.jdragresume.exception.ToolNotStartedException;
+import com.arthur.jdragresume.service.JobAvailabilityMatcher;
 import com.arthur.jdragresume.service.JobDescriptionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
@@ -204,7 +205,8 @@ public class VerifyBossJobTool implements DeferrableTool {
         if (detailTrimmed.equals(existingCity) || detailTrimmed.equals(existingCity + "市")) {
             return existingTrimmed;
         }
-        if (VerifyPriority.city(detailTrimmed) != null) {
+        String detailCity = VerifyPriority.city(detailTrimmed);
+        if (detailCity != null && !matchesExistingSubPlace(existingTrimmed, existingCity, detailCity)) {
             return detailTrimmed;
         }
         String rest = detailTrimmed.startsWith(existingCity)
@@ -216,6 +218,51 @@ public class VerifyBossJobTool implements DeferrableTool {
         }
         String normalized = existingCity + "·" + rest;
         return normalized.length() <= 80 ? normalized : normalized.substring(0, 80);
+    }
+
+    private static boolean matchesExistingSubPlace(String existingLocation, String existingCity, String candidateHead) {
+        if (candidateHead.equals(existingCity)) {
+            return false;
+        }
+        String candidateCore = stripSubPlaceSuffix(candidateHead);
+        String[] parts = existingLocation.split("[·・•\\s]+");
+        for (int i = 1; i < parts.length; i++) {
+            if (sameSubPlace(parts[i], candidateHead, candidateCore)) {
+                return true;
+            }
+        }
+        if (parts.length == 1 && existingLocation.contains("市")) {
+            String tail = existingLocation.substring(existingLocation.indexOf('市') + 1);
+            if (sameSubPlace(tail, candidateHead, candidateCore)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean sameSubPlace(String existingPart, String candidateHead, String candidateCore) {
+        String compact = JobAvailabilityMatcher.compactPlace(existingPart);
+        if (compact.isEmpty()) {
+            return false;
+        }
+        if (compact.equals(candidateHead)) {
+            return true;
+        }
+        String existingCore = stripSubPlaceSuffix(compact);
+        return !existingCore.isEmpty() && existingCore.equals(candidateCore);
+    }
+
+    private static String stripSubPlaceSuffix(String place) {
+        if (place == null || place.isBlank()) {
+            return "";
+        }
+        String trimmed = place.trim();
+        for (String suffix : new String[]{"新区", "区", "县"}) {
+            if (trimmed.endsWith(suffix) && trimmed.length() - suffix.length() >= 2) {
+                return trimmed.substring(0, trimmed.length() - suffix.length());
+            }
+        }
+        return trimmed;
     }
 
     private static String trimToNull(String value) {

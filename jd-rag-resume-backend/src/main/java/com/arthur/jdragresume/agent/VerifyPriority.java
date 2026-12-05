@@ -104,17 +104,66 @@ public class VerifyPriority {
         return null;
     }
 
+    private static final List<String> NON_CITY_SUFFIXES = List.of(
+            "街道", "社区", "园区", "科技园", "软件园", "产业园", "工业园", "创业园",
+            "大道", "大厦", "广场", "写字楼", "路", "街", "巷", "号", "县"
+    );
+
     /**
      * The city in a stored location, or null when it cannot be told: {@code 杭州·余杭区·未来科技城} from the
-     * extension, {@code 深圳市龙岗区} in older rows. A bare district such as {@code 余杭区} names no city.
+     * extension, {@code 深圳市龙岗区} in older rows. A bare or delimited district such as {@code 余杭区} or
+     * {@code 福田区·市民中心} names no city.
      */
     public static String city(String location) {
         if (location == null || location.isBlank()) return null;
-        String head = location.contains("·") ? location.split("·")[0]
-                : location.contains("市") ? location.substring(0, location.indexOf('市')) : null;
-        if (head == null) return null;
+        String trimmed = location.trim();
+        String head;
+        int sep = firstSeparatorIndex(trimmed);
+        if (sep >= 0) {
+            String first = trimmed.substring(0, sep).trim();
+            if (first.contains("市")) {
+                head = first.substring(0, first.indexOf('市'));
+            } else if (isNonCityPrefix(first)) {
+                return null;
+            } else {
+                head = first;
+            }
+        } else if (trimmed.contains("市")) {
+            head = trimmed.substring(0, trimmed.indexOf('市'));
+        } else {
+            return null;
+        }
         String city = JobAvailabilityMatcher.compactPlace(head);
         return city.isEmpty() ? null : city;
+    }
+
+    private static int firstSeparatorIndex(String location) {
+        for (int i = 0; i < location.length(); i++) {
+            char c = location.charAt(i);
+            if (c == '·' || c == '・' || c == '•') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isNonCityPrefix(String segment) {
+        if (segment == null || segment.isBlank()) return true;
+        String s = segment.trim();
+        if (s.endsWith("区") && !s.endsWith("地区") && !s.endsWith("特别行政区")) {
+            return true;
+        }
+        for (String suffix : NON_CITY_SUFFIXES) {
+            if (s.endsWith(suffix)) {
+                return true;
+            }
+        }
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isDigit(s.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -284,58 +284,99 @@ public class JobDescriptionService {
         long precheckCount = jobDescriptionRepository.countByUserId(precheckUser.getId());
         LocalDateTime preNow = LocalDateTime.now(clock);
         Map<String, JobDescription> preparedNew = new LinkedHashMap<>();
+        List<JobDescription> initialToEmbed = new ArrayList<>();
         for (NormalizedListing item : uniqueListings) {
             if (preExistingByKey.containsKey(item.key()) || precheckCount >= maxJobDescriptionsPerUser) {
                 continue;
             }
-            preparedNew.put(item.key(), buildNewListing(
-                    precheckUser, item.sourcePlatform(), item.sourceJobId(), item.request(), collectionExperience, preNow));
+            JobDescription draft = buildNewListing(
+                    precheckUser, item.sourcePlatform(), item.sourceJobId(), item.request(), collectionExperience, preNow);
+            preparedNew.put(item.key(), draft);
+            initialToEmbed.add(draft);
             precheckCount++;
         }
         // Compute ONNX embeddings in one batch outside any DB transaction or user row lock.
-        semanticEmbeddingService.refreshJobs(new ArrayList<>(preparedNew.values()));
+        if (!initialToEmbed.isEmpty()) {
+            semanticEmbeddingService.refreshJobs(initialToEmbed);
+        }
 
-        return UserOwnedServiceSupport.inTransaction(transactionTemplate, () -> {
-            AppUser user = UserOwnedServiceSupport.lockUser(appUserRepository, precheckUser.getId());
-            LocalDateTime now = LocalDateTime.now(clock);
-            Map<String, JobDescription> existingByKey = batchFindExisting(user.getId(), idsByPlatform);
-            long count = jobDescriptionRepository.countByUserId(user.getId());
-            List<JobDescription> toSave = new ArrayList<>();
-            List<Boolean> existingFlags = new ArrayList<>();
-            int notSaved = 0;
-            for (NormalizedListing item : uniqueListings) {
-                JobDescription existing = existingByKey.get(item.key());
-                if (existing != null) {
-                    existing.setLastSeenAt(now);
-                    existing.setCollectionExperience(collectionExperience);
-                    toSave.add(existing);
-                    existingFlags.add(true);
-                    continue;
+        while (true) {
+            ListingCaptureAttempt attempt = UserOwnedServiceSupport.inTransaction(transactionTemplate, () -> {
+                AppUser user = UserOwnedServiceSupport.lockUser(appUserRepository, precheckUser.getId());
+                Map<String, JobDescription> existingByKey = batchFindExisting(user.getId(), idsByPlatform);
+                long count = jobDescriptionRepository.countByUserId(user.getId());
+
+                // First pass (read-only): if concurrent deletes opened quota slots or removed a known row,
+                // release the user row lock and compute missing ONNX embeddings outside the transaction.
+                List<NormalizedListing> missingEmbeddings = new ArrayList<>();
+                long simulatedCount = count;
+                for (NormalizedListing item : uniqueListings) {
+                    if (existingByKey.containsKey(item.key())) {
+                        continue;
+                    }
+                    if (simulatedCount >= maxJobDescriptionsPerUser) {
+                        continue;
+                    }
+                    if (!preparedNew.containsKey(item.key())) {
+                        missingEmbeddings.add(item);
+                    }
+                    simulatedCount++;
                 }
-                if (count >= maxJobDescriptionsPerUser) {
-                    notSaved++;
-                    continue;
+                if (!missingEmbeddings.isEmpty()) {
+                    return new ListingCaptureAttempt(null, missingEmbeddings);
                 }
-                JobDescription created = preparedNew.get(item.key());
-                if (created == null) {
-                    created = buildNewListing(user, item.sourcePlatform(), item.sourceJobId(),
-                            item.request(), collectionExperience, now);
-                    semanticEmbeddingService.refresh(created);
-                } else {
+
+                LocalDateTime now = LocalDateTime.now(clock);
+                List<JobDescription> toSave = new ArrayList<>();
+                List<Boolean> existingFlags = new ArrayList<>();
+                int notSaved = 0;
+                for (NormalizedListing item : uniqueListings) {
+                    JobDescription existing = existingByKey.get(item.key());
+                    if (existing != null) {
+                        existing.setLastSeenAt(now);
+                        existing.setCollectionExperience(collectionExperience);
+                        toSave.add(existing);
+                        existingFlags.add(true);
+                        continue;
+                    }
+                    if (count >= maxJobDescriptionsPerUser) {
+                        notSaved++;
+                        continue;
+                    }
+                    JobDescription created = preparedNew.get(item.key());
                     created.setUser(user);
                     created.setLastSeenAt(now);
+                    toSave.add(created);
+                    existingFlags.add(false);
+                    count++;
                 }
-                toSave.add(created);
-                existingFlags.add(false);
-                count++;
+                List<JobDescription> persisted = toSave.isEmpty() ? List.of() : jobDescriptionRepository.saveAll(toSave);
+                List<ListingCaptureResult.Saved> saved = new ArrayList<>(persisted.size());
+                for (int i = 0; i < persisted.size(); i++) {
+                    saved.add(new ListingCaptureResult.Saved(JobDescriptionResponse.from(persisted.get(i)), existingFlags.get(i)));
+                }
+                return new ListingCaptureAttempt(
+                        new ListingCaptureResult(saved, notSaved, notSaved > 0, maxJobDescriptionsPerUser),
+                        List.of());
+            });
+
+            if (attempt.result() != null) {
+                return attempt.result();
             }
-            List<JobDescription> persisted = toSave.isEmpty() ? List.of() : jobDescriptionRepository.saveAll(toSave);
-            List<ListingCaptureResult.Saved> saved = new ArrayList<>(persisted.size());
-            for (int i = 0; i < persisted.size(); i++) {
-                saved.add(new ListingCaptureResult.Saved(JobDescriptionResponse.from(persisted.get(i)), existingFlags.get(i)));
+
+            LocalDateTime retryNow = LocalDateTime.now(clock);
+            List<JobDescription> extraToEmbed = new ArrayList<>(attempt.missingEmbeddings().size());
+            for (NormalizedListing item : attempt.missingEmbeddings()) {
+                JobDescription draft = buildNewListing(
+                        precheckUser, item.sourcePlatform(), item.sourceJobId(), item.request(), collectionExperience, retryNow);
+                preparedNew.put(item.key(), draft);
+                extraToEmbed.add(draft);
             }
-            return new ListingCaptureResult(saved, notSaved, notSaved > 0, maxJobDescriptionsPerUser);
-        });
+            semanticEmbeddingService.refreshJobs(extraToEmbed);
+        }
+    }
+
+    private record ListingCaptureAttempt(ListingCaptureResult result, List<NormalizedListing> missingEmbeddings) {
     }
 
     private Map<String, JobDescription> batchFindExisting(Long userId, Map<String, Set<String>> idsByPlatform) {

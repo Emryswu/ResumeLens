@@ -252,6 +252,134 @@ class JobDescriptionServiceCaptureTests {
                 "ONNX embeddings for the 3 new jobs must run before txBegin/lockUser: " + events);
     }
 
+    @Test
+    void captureListingsNeverComputesEmbeddingsInsideTransactionEvenWhenConcurrentDeleteFreesQuota() {
+        AppUser user = new AppUser();
+        user.setUsername("arthur");
+        ReflectionTestUtils.setField(user, "id", 1L);
+
+        Map<String, JobDescription> store = new LinkedHashMap<>();
+        JobDescription existing1 = new JobDescription();
+        ReflectionTestUtils.setField(existing1, "id", 101L);
+        existing1.setUser(user);
+        existing1.setTitle("Existing 1");
+        existing1.setCompanyName("Acme");
+        existing1.setDescription("Existing JD 1");
+        existing1.setSourcePlatform("BOSS");
+        existing1.setSourceJobId("exist-1");
+        existing1.setCaptureDepth(CaptureDepth.LISTING);
+        store.put("exist-1", existing1);
+
+        JobDescription other = new JobDescription();
+        ReflectionTestUtils.setField(other, "id", 102L);
+        other.setUser(user);
+        other.setTitle("Other");
+        other.setCompanyName("Acme");
+        other.setDescription("Other JD");
+        other.setSourcePlatform("BOSS");
+        other.setSourceJobId("other-1");
+        other.setCaptureDepth(CaptureDepth.LISTING);
+        store.put("other-1", other);
+
+        List<String> events = new ArrayList<>();
+        AtomicInteger lockCalls = new AtomicInteger();
+        AtomicInteger saveAllCalls = new AtomicInteger();
+        AtomicInteger singleRefreshCalls = new AtomicInteger();
+        AtomicInteger inTxDepth = new AtomicInteger();
+        AtomicInteger inTxEmbeddings = new AtomicInteger();
+        AtomicLong seq = new AtomicLong(200L);
+
+        JobDescriptionRepository batchRepo = proxy(JobDescriptionRepository.class, (ignored, method, args) -> switch (method.getName()) {
+            case "findByUserIdAndSourcePlatformAndSourceJobIdIn" -> {
+                @SuppressWarnings("unchecked")
+                Collection<String> keys = (Collection<String>) args[2];
+                yield keys.stream().map(store::get).filter(java.util.Objects::nonNull).toList();
+            }
+            case "countByUserId" -> (long) store.size();
+            case "saveAll" -> {
+                saveAllCalls.incrementAndGet();
+                events.add("saveAll");
+                @SuppressWarnings("unchecked")
+                Iterable<JobDescription> items = (Iterable<JobDescription>) args[0];
+                List<JobDescription> saved = new ArrayList<>();
+                for (JobDescription job : items) {
+                    if (job.getId() == null) ReflectionTestUtils.setField(job, "id", seq.incrementAndGet());
+                    store.put(job.getSourceJobId(), job);
+                    saved.add(job);
+                }
+                yield saved;
+            }
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+
+        AppUserRepository userRepo = proxy(AppUserRepository.class, (ignored, method, args) -> switch (method.getName()) {
+            case "findByIdForUpdate" -> {
+                if (lockCalls.incrementAndGet() == 1) {
+                    // Simulate another request deleting a job right before the lock is acquired, freeing 1 quota slot.
+                    store.remove("other-1");
+                }
+                events.add("lockUser");
+                yield Optional.of(user);
+            }
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) {
+                inTxDepth.incrementAndGet();
+                events.add("txBegin");
+                return new SimpleTransactionStatus();
+            }
+            @Override public void commit(TransactionStatus status) {
+                inTxDepth.decrementAndGet();
+                events.add("txCommit");
+            }
+            @Override public void rollback(TransactionStatus status) {
+                inTxDepth.decrementAndGet();
+                events.add("txRollback");
+            }
+        };
+
+        SemanticEmbeddingService embeddingService = new SemanticEmbeddingService(
+                SemanticEmbeddingTestSupport.model(text -> new float[]{1.0f, 0.0f, 0.0f}),
+                SemanticEmbeddingTestSupport.properties(3)) {
+            @Override
+            public void refresh(JobDescription job) {
+                singleRefreshCalls.incrementAndGet();
+                if (inTxDepth.get() > 0) {
+                    inTxEmbeddings.incrementAndGet();
+                }
+                super.refresh(job);
+            }
+
+            @Override
+            public void refreshJobs(List<JobDescription> jobs) {
+                if (inTxDepth.get() > 0) {
+                    inTxEmbeddings.incrementAndGet();
+                }
+                events.add("embed:" + jobs.size());
+                super.refreshJobs(jobs);
+            }
+        };
+
+        JobDescriptionService quotaService = new JobDescriptionService(
+                batchRepo, fixedCurrentUser(user), userRepo, embeddingService, null, 2,
+                java.time.Clock.systemUTC(), txManager);
+
+        ListingCaptureResult result = quotaService.captureListings(
+                List.of(requestFor("exist-1"), requestFor("new-1"), requestFor("new-2")), "在校生");
+
+        assertEquals(0, inTxEmbeddings.get(), "ONNX inference must never run inside a DB transaction: " + events);
+        assertEquals(0, singleRefreshCalls.get(), "must not fall back to single-row in-tx refresh");
+        assertEquals(1, saveAllCalls.get(), "only the final commit writes to the database");
+        assertEquals(2, result.saved().size());
+        assertEquals(1, result.notSaved());
+        assertTrue(result.quotaReached());
+        assertNotNull(store.get("new-1").getSemanticEmbedding(), "newly admitted listing must carry its embedding");
+        assertEquals(List.of("txBegin", "lockUser", "txCommit", "embed:1", "txBegin", "lockUser", "saveAll", "txCommit"),
+                events);
+    }
+
     private JobCaptureRequest requestFor(String sourceJobId) {
         return new JobCaptureRequest(
                 "Java 后端工程师",
