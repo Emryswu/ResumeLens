@@ -29,7 +29,6 @@ CI（`ci.yml`）对每个指向 main 的 PR 跑以下全部检查。
 - lint：`npm run lint`
 - 类型检查：`npm run typecheck`
 - 测试：`npm test`，包含 `npm run build` 生产构建和构建后的渲染测试。
-- 测试文件在 `package.json` 的 `test` 脚本里逐个列出，新增测试文件必须加进去，否则不会运行。
 - 本地开发：`npm run dev`
 
 **浏览器扩展**（在 `browser-extension/` 下）

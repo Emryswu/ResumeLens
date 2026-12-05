@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url";
 
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testsDir = path.join(frontendDir, "tests");
-const files = readdirSync(testsDir, { withFileTypes: true })
-  .filter((entry) => entry.isFile() && /\.test\.(ts|mjs)$/.test(entry.name) && entry.name !== "rendered-html.test.mjs")
-  .map((entry) => `tests/${entry.name}`)
+const files = readdirSync(testsDir, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && /\.test\.(ts|mjs)$/.test(entry.name))
+  .map((entry) => path.relative(frontendDir, path.join(entry.parentPath, entry.name)))
+  .filter((file) => file !== path.join("tests", "rendered-html.test.mjs"))
   .sort();
 
 if (files.length === 0) {
