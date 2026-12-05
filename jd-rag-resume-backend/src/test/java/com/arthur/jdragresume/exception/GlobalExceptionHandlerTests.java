@@ -25,6 +25,14 @@ class GlobalExceptionHandlerTests {
                 HttpStatus.TOO_MANY_REQUESTS,
                 handler.handleBusiness(new BusinessException("ANALYSIS_TOO_MANY_PENDING", "wait")).getStatusCode()
         );
+        assertEquals(
+                HttpStatus.TOO_MANY_REQUESTS,
+                handler.handleBusiness(new BusinessException("RATE_LIMITED", "slow down")).getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.FORBIDDEN,
+                handler.handleBusiness(new BusinessException("COLLECT_TICKET_INVALID", "invalid")).getStatusCode()
+        );
     }
 
     @Test

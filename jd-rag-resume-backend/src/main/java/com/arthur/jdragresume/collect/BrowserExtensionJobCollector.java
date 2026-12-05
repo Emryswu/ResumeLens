@@ -63,7 +63,9 @@ public class BrowserExtensionJobCollector implements JobCollector {
             Map.entry("USER_CANCELLED", "用户在插件里停止了采集"),
             Map.entry("DAILY_LIMIT", "插件今天的采集页数已用完"),
             Map.entry("INTERNAL_ERROR", "插件内部错误，已停止采集"),
-            Map.entry("DETAIL_UNAVAILABLE", "完整 JD 没有加载出来或与目标岗位不一致，未将摘要标记为已核实"));
+            Map.entry("DETAIL_UNAVAILABLE", "完整 JD 没有加载出来或与目标岗位不一致，未将摘要标记为已核实"),
+            Map.entry("TICKET_REQUIRED", "插件缺少后端签发的采集凭证，已拒绝执行，请刷新页面后重试"),
+            Map.entry("TICKET_INVALID", "采集凭证无效、已过期或已被使用，插件已停止执行，请重新发起采集"));
 
     /** Rejections from the extension, plus the ones the page reports when it cannot reach a usable extension. */
     static final Map<String, String> REJECTIONS = Map.ofEntries(
@@ -76,6 +78,8 @@ public class BrowserExtensionJobCollector implements JobCollector {
             Map.entry("INVALID_COMMAND", "插件认为采集参数不正确"),
             Map.entry("UNKNOWN_TASK", "插件里找不到这次采集任务"),
             Map.entry("UNKNOWN_ACTION", "插件不支持这条指令，可能需要更新插件"),
+            Map.entry("TICKET_REQUIRED", "插件缺少后端签发的采集凭证，已拒绝执行"),
+            Map.entry("TICKET_INVALID", "采集凭证无效、已过期或已被使用，已拒绝执行"),
             Map.entry("INTERNAL_ERROR", "插件内部错误"));
 
     @Override

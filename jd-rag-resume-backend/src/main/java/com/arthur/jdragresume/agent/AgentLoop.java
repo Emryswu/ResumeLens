@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.common.AppTime;
 import com.arthur.jdragresume.common.LogSafe;
 import com.arthur.jdragresume.agent.tool.AgentTool;
 import com.arthur.jdragresume.agent.tool.AgentToolContext;
@@ -12,12 +13,16 @@ import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.ai.ReasoningEffort;
 import com.arthur.jdragresume.exception.ResourceNotFoundException;
 import com.arthur.jdragresume.exception.ToolNotStartedException;
+import com.arthur.jdragresume.service.ExtensionCollectTicketService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -133,6 +138,7 @@ public class AgentLoop {
     private final VerifyPriority verifyPriority;
     private final AgentTurnPromptBuilder promptBuilder;
     private final RecommendationSummaryFormatter recommendationFormatter;
+    private final ExtensionCollectTicketService collectTickets;
 
     public AgentLoop(
             AgentModel model,
@@ -171,6 +177,14 @@ public class AgentLoop {
     public AgentLoop(AgentModel model, AgentToolRegistry registry, ObjectMapper objectMapper,
                      AgentProperties properties, LongSupplier clock, BrowserTaskRegistry browserTasks,
                      ConversationStore conversations, JobSearchProfile profile, VerifyPriority verifyPriority) {
+        this(model, registry, objectMapper, properties, clock, browserTasks, conversations, profile, verifyPriority,
+                new ExtensionCollectTicketService(epochMillisClock(clock, AppTime.ZONE)));
+    }
+
+    public AgentLoop(AgentModel model, AgentToolRegistry registry, ObjectMapper objectMapper,
+                     AgentProperties properties, LongSupplier clock, BrowserTaskRegistry browserTasks,
+                     ConversationStore conversations, JobSearchProfile profile, VerifyPriority verifyPriority,
+                     ExtensionCollectTicketService collectTickets) {
         this.verifyPriority = verifyPriority;
         this.profile = java.util.Objects.requireNonNull(profile);
         this.model = model;
@@ -182,12 +196,21 @@ public class AgentLoop {
         this.conversations = conversations;
         this.promptBuilder = new AgentTurnPromptBuilder(registry, objectMapper, properties);
         this.recommendationFormatter = new RecommendationSummaryFormatter(objectMapper);
+        this.collectTickets = java.util.Objects.requireNonNull(collectTickets);
     }
 
     /** One immutable model per submitted run; do not mutate the shared loop. */
     AgentLoop withModel(AgentModel selected) {
         return new AgentLoop(selected, registry, objectMapper, properties, clock, browserTasks,
-                conversations, profile, verifyPriority);
+                conversations, profile, verifyPriority, collectTickets);
+    }
+
+    private static Clock epochMillisClock(LongSupplier clock, ZoneId zone) {
+        return new Clock() {
+            @Override public ZoneId getZone() { return zone; }
+            @Override public Clock withZone(ZoneId nextZone) { return epochMillisClock(clock, nextZone); }
+            @Override public Instant instant() { return Instant.ofEpochMilli(clock.getAsLong()); }
+        };
     }
 
     private JobSearchContext searchContext(AgentToolContext context) {
@@ -772,6 +795,10 @@ public class AgentLoop {
                 call.arguments(), clock.getAsLong(), timeoutSeconds * 1000);
         Map<String, Object> command = new LinkedHashMap<>(inBrowser.command());
         if (context.run() != null) command.put("conversationId", Long.toString(context.run().conversationId()));
+        if (ExtensionCollectTicketService.supports(inBrowser.executor(), inBrowser.action())) {
+            command.put("collectTicket", collectTickets.issue(
+                    task.taskId(), inBrowser.action(), Instant.ofEpochMilli(task.expiresAt())));
+        }
         boolean fullAccess = context.run() != null && conversations != null && conversations.fullAccess(context.run());
         return new BrowserTaskEvent(call.id(), call.name(), task.taskId(), inBrowser.executor(), inBrowser.action(),
                 command, task.expiresAt(), timeoutSeconds, FullAccessPolicy.autoStart(fullAccess, call.name()));

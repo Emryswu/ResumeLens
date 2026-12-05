@@ -7,18 +7,23 @@ import com.arthur.jdragresume.agent.tool.AgentToolRegistry;
 import com.arthur.jdragresume.agent.tool.DeferrableTool;
 import com.arthur.jdragresume.agent.tool.ToolSchema;
 import com.arthur.jdragresume.entity.AppUser;
+import com.arthur.jdragresume.service.ExtensionCollectTicketService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,13 +67,62 @@ class AgentBrowserTaskTests {
         assertEquals("c1", event.toolCallId());
         assertEquals("browser-extension", event.executor());
         assertEquals("collectBossJobs", event.action());
-        assertEquals(Map.of("keyword", "Java", "city", "深圳"), event.command());
+        assertEquals("Java", event.command().get("keyword"));
+        assertEquals("深圳", event.command().get("city"));
+        String ticket = assertInstanceOf(String.class, event.command().get("collectTicket"));
+        assertFalse(ticket.isBlank());
+        assertEquals(3, event.command().size());
         assertEquals(1_000_000 + 180_000, event.expiresAt());
         assertTrue(event.taskId().matches("bt_[0-9a-f]{32}"), "the extension only accepts [A-Za-z0-9_-]");
         assertEquals(0, collect.resumed.size());
         // The call stays open: it is exactly what the next request has to report on.
         assertTrue(outcome.transcript().stream().noneMatch(message ->
                 AgentMessage.TOOL.equals(message.role()) && "c1".equals(message.toolCallId())));
+    }
+
+    @Test
+    void browserExtensionTasksIssueVerifiableTicketsForCollectAndVerifyWithoutLeakingIntoTranscript() {
+        MutableClock ticketClock = new MutableClock(Instant.ofEpochMilli(clock.get()));
+        ExtensionCollectTicketService ticketService = new ExtensionCollectTicketService(ticketClock);
+        DeferrableTool verify = new DeferrableTool() {
+            @Override public String name() { return "verify_boss_job"; }
+            @Override public String description() { return "test verify"; }
+            @Override public ToolSchema parameters() { return ToolSchema.object().integer("jobId", "id", true, 1, 1000); }
+            @Override public Begin begin(JsonNode arguments, AgentToolContext ctx) {
+                return new InBrowser("browser-extension", "verifyBossJob", Map.of("jobId", arguments.get("jobId").asLong()));
+            }
+            @Override public Object resume(JsonNode arguments, JsonNode report, AgentToolContext ctx) { return Map.of(); }
+        };
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(collect, verify));
+
+        for (var spec : List.of(
+                Map.entry("collect_boss_jobs", ARGS),
+                Map.entry("verify_boss_job", "{\"jobId\":42}")
+        )) {
+            RecordingSink sink = new RecordingSink();
+            AgentLoop ticketLoop = new AgentLoop(
+                    new ScriptedModel(t -> AgentModel.Reply.call(AgentMessage.ToolCall.of("c_t", spec.getKey(), spec.getValue()))),
+                    toolRegistry,
+                    objectMapper,
+                    properties,
+                    clock::get,
+                    tasks,
+                    null,
+                    JobSearchProfile.UNKNOWN,
+                    null,
+                    ticketService
+            );
+            AgentLoop.Outcome outcome = ticketLoop.run(fresh("执行任务"), null, context, sink, () -> false);
+
+            assertEquals(AgentLoop.State.AWAITING_BROWSER, outcome.state());
+            AgentLoop.BrowserTaskEvent event = task(sink);
+            String ticket = assertInstanceOf(String.class, event.command().get("collectTicket"));
+            assertEquals(32, Base64.getUrlDecoder().decode(ticket).length);
+            assertTrue(ticketService.consume(event.taskId(), event.action(), ticket));
+            assertFalse(ticketService.consume(event.taskId(), event.action(), ticket));
+            assertTrue(outcome.transcript().stream().noneMatch(m -> m.content() != null && m.content().contains(ticket)));
+            assertTrue(sink.steps().isEmpty());
+        }
     }
 
     @Test

@@ -21,6 +21,8 @@ export const STOP_MESSAGES = {
   DAILY_LIMIT: "今天的采集页数已用完，明天再试",
   INTERNAL_ERROR: "插件内部错误，已停止采集",
   DETAIL_UNAVAILABLE: "完整 JD 没有加载出来或与目标岗位不一致，未将摘要标记为已核实",
+  TICKET_REQUIRED: "缺少后端采集票据，请刷新 ResumeLens 页面后重试",
+  TICKET_INVALID: "采集票据无效或已过期，请重新发起采集",
 } as const;
 
 export type PageRead = { page: number; api: number; dom: number };

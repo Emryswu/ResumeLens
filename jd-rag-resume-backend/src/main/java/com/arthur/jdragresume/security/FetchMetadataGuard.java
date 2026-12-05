@@ -63,6 +63,7 @@ public class FetchMetadataGuard extends OncePerRequestFilter {
 
     private static final String SITE_HEADER = "Sec-Fetch-Site";
     private static final String ORIGIN_HEADER = "Origin";
+    private static final String EXTENSION_TICKET_VERIFY_PATH = "/api/browser-extension/collect-tickets/verify";
 
     private final Set<String> trustedOrigins;
     private final ObjectMapper objectMapper;
@@ -73,6 +74,19 @@ public class FetchMetadataGuard extends OncePerRequestFilter {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toUnmodifiableSet());
         this.objectMapper = objectMapper;
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        if (!"POST".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String uri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        String path = (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath))
+                ? uri.substring(contextPath.length())
+                : uri;
+        return EXTENSION_TICKET_VERIFY_PATH.equals(path);
     }
 
     @Override

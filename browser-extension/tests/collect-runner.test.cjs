@@ -560,6 +560,141 @@ test("cancelling while a page is taken from the daily budget opens no BOSS tab",
   assert.equal(browser.calls.some(([name]) => name === "open"), false);
 });
 
+function setupWithTicket(overrides = {}) {
+  const storage = overrides.storage || memoryStorage();
+  const daily = overrides.daily || memoryStorage();
+  const delays = [];
+  const browser = overrides.browser || fakeBrowser({ steps: [ready(["a"])] });
+  const verifyCalls = [];
+  const verifyTicket = overrides.verifyTicket || (async (payload) => {
+    verifyCalls.push(payload);
+    return true;
+  });
+  const runner = collectRunner.create({
+    browser,
+    storage,
+    daily,
+    random: overrides.random || (() => 0.5),
+    sleep: overrides.sleep || (async (ms) => { delays.push(ms); }),
+    now: overrides.now || (() => Date.parse("2026-10-22T04:00:00Z")),
+    epoch: overrides.epoch || "worker-1",
+    verifyTicket,
+  });
+  return { runner, storage, daily, browser, delays, verifyCalls };
+}
+
+test("missing collectTicket is rejected with TICKET_REQUIRED before opening tabs or spending budget", async () => {
+  for (const badCommand of [
+    COMMAND,
+    { ...COMMAND, collectTicket: "" },
+    { ...COMMAND, collectTicket: "   " },
+    { ...COMMAND, collectTicket: 12345 },
+  ]) {
+    const verifyCalls = [];
+    const { runner, storage, daily, browser } = setupWithTicket({
+      verifyTicket: async (payload) => { verifyCalls.push(payload); return true; },
+    });
+    const result = await runner.start(badCommand);
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "TICKET_REQUIRED");
+    assert.equal(verifyCalls.length, 0);
+    assert.equal(browser.calls.length, 0);
+    assert.equal(storage.data.size, 0);
+    assert.equal(daily.data.size, 0);
+  }
+});
+
+test("invalid or rejected collectTicket returns TICKET_INVALID before opening tabs or spending budget", async () => {
+  for (const verifyTicket of [
+    async () => false,
+    async () => { throw new Error("network down"); },
+  ]) {
+    const { runner, storage, daily, browser } = setupWithTicket({ verifyTicket });
+    const result = await runner.start({ ...COMMAND, collectTicket: "bad-ticket", origin: "http://localhost:3000" });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "TICKET_INVALID");
+    assert.equal(browser.calls.length, 0);
+    assert.equal(storage.data.size, 0);
+    assert.equal(daily.data.size, 0);
+  }
+});
+
+test("valid collectTicket proceeds normally for search and detail without leaking ticket or origin into state", async () => {
+  const { runner, storage, verifyCalls } = setupWithTicket({
+    browser: fakeBrowser({ steps: [ready(["a"])] }),
+  });
+  const events = [];
+  runner.subscribe(COMMAND.taskId, (event) => events.push(event));
+  const started = await runner.start({
+    ...COMMAND,
+    maxPages: 1,
+    collectTicket: "  ticket-search-1  ",
+    origin: "http://localhost:3000",
+  });
+  assert.equal(started.ok, true);
+  await runner.whenSettled(COMMAND.taskId);
+
+  assert.deepEqual(verifyCalls, [{
+    taskId: COMMAND.taskId,
+    action: "collectBossJobs",
+    ticket: "ticket-search-1",
+    origin: "http://localhost:3000",
+  }]);
+
+  const stored = await storage.get(`${collectRunner.KEY_PREFIX}${COMMAND.taskId}`);
+  const serialized = JSON.stringify({ started, stored, events });
+  assert.equal(serialized.includes("ticket-search-1"), false);
+  assert.equal("collectTicket" in stored.command, false);
+  assert.equal("origin" in stored, false);
+
+  const sourceUrl = "https://www.zhipin.com/job_detail/abc123.html";
+  const detailBrowser = fakeBrowser({ loadedUrl: sourceUrl });
+  detailBrowser.readDetail = async () => ({
+    job: { ...job("abc123"), description: "真实详情页岗位职责与任职要求".repeat(5) },
+  });
+  const detailSetup = setupWithTicket({ browser: detailBrowser });
+  const detailStarted = await detailSetup.runner.start({
+    taskId: "detail_ticket_1",
+    mode: "detail",
+    jobId: 17,
+    sourceJobId: "abc123",
+    sourceUrl,
+    collectTicket: "ticket-detail-1",
+    origin: "http://127.0.0.1:3000",
+  });
+  assert.equal(detailStarted.ok, true);
+  await detailSetup.runner.whenSettled("detail_ticket_1");
+  assert.deepEqual(detailSetup.verifyCalls, [{
+    taskId: "detail_ticket_1",
+    action: "verifyBossJob",
+    ticket: "ticket-detail-1",
+    origin: "http://127.0.0.1:3000",
+  }]);
+});
+
+test("pre-verification checks do not consume a ticket when busy, daily-limited, or reconnecting", async () => {
+  const daily = memoryStorage();
+  await daily.set(`${collectRunner.DAILY_PREFIX}2026-10-22`, search.LIMITS.maxPagesPerDay);
+  const verifyCalls = [];
+  const limited = setupWithTicket({
+    daily,
+    verifyTicket: async (payload) => { verifyCalls.push(payload); return true; },
+  });
+  const limitedRes = await limited.runner.start({ ...COMMAND, collectTicket: "ticket-1" });
+  assert.equal(limitedRes.code, "DAILY_LIMIT");
+  assert.equal(verifyCalls.length, 0);
+
+  const reconnect = setupWithTicket({
+    browser: fakeBrowser({ steps: [ready(["a"])] }),
+    sleep: () => new Promise(() => {}),
+  });
+  const first = await reconnect.runner.start({ ...COMMAND, maxPages: 1, collectTicket: "ticket-2" });
+  assert.equal(first.ok, true);
+  const second = await reconnect.runner.start({ ...COMMAND, maxPages: 1, collectTicket: "ticket-2" });
+  assert.equal(second.ok, true);
+  assert.equal(reconnect.verifyCalls.length, 1);
+});
+
 test("cancelling while the next page is taken from the budget does not scroll to it", async () => {
   const { daily, held } = heldBudget();
   const browser = fakeBrowser({ steps: [ready(["a"]), ready(["a", "b"])] });

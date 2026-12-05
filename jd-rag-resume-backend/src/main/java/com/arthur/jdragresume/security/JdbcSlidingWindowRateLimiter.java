@@ -19,6 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
@@ -28,6 +29,7 @@ import java.util.function.LongSupplier;
  */
 public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
     private static final Logger log = LoggerFactory.getLogger(JdbcSlidingWindowRateLimiter.class);
+    private static final long CAPACITY_WARN_INTERVAL_MS = 60_000L;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -35,6 +37,7 @@ public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
     private final LongSupplier clock;
     private final int cleanupBatchSize;
     private final int maxTrackedBuckets;
+    private final AtomicLong lastCapacityWarnAt = new AtomicLong(Long.MIN_VALUE);
 
     public JdbcSlidingWindowRateLimiter(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this(jdbc, transactionManager, System::currentTimeMillis, 1000);
@@ -78,13 +81,15 @@ public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
         long windowStart = now - safeWindowMs;
         long expiresAt = now + safeWindowMs;
         String bucketKey = encodeKey(key);
+        String ownerHash = sha256(key.owner());
+        int isSubject = key.subject() != null ? 1 : 0;
 
         String creationToken = UUID.randomUUID().toString();
         Boolean acquired = isolatedTransactions.execute(status -> {
             jdbc.update(
-                    "INSERT INTO rate_limit_buckets(bucket_key, updated_at_ms, creation_token) VALUES (?, ?, ?) "
-                            + "ON DUPLICATE KEY UPDATE bucket_key = bucket_key",
-                    bucketKey, now, creationToken);
+                    "INSERT INTO rate_limit_buckets(bucket_key, updated_at_ms, creation_token, owner_hash, is_subject) "
+                            + "VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE bucket_key = bucket_key",
+                    bucketKey, now, creationToken, ownerHash, isSubject);
             String storedToken = jdbc.queryForObject(
                     "SELECT creation_token FROM rate_limit_buckets WHERE bucket_key = ? FOR UPDATE",
                     String.class, bucketKey);
@@ -94,7 +99,7 @@ public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
                 int reserved = jdbc.update(
                         "UPDATE rate_limit_capacity SET tracked_buckets = tracked_buckets + 1 "
                                 + "WHERE id = 1 AND tracked_buckets < ?", maxTrackedBuckets);
-                if (reserved == 0) {
+                if (reserved == 0 && !evictLargestOwnerBucket(bucketKey, ownerHash, now)) {
                     // No entries exist for this newly inserted bucket. Undo the
                     // insert without rolling back a caller's enclosing transaction.
                     jdbc.update("DELETE FROM rate_limit_buckets WHERE bucket_key = ?", bucketKey);
@@ -173,6 +178,51 @@ public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
             });
         }
         return deletedEntries;
+    }
+
+    private boolean evictLargestOwnerBucket(String bucketKey, String callerOwnerHash, long now) {
+        record OwnerCount(String ownerHash, long count) {}
+        List<OwnerCount> largest = jdbc.query(
+                "SELECT owner_hash, COUNT(*) AS cnt FROM rate_limit_buckets "
+                        + "WHERE bucket_key <> ? GROUP BY owner_hash ORDER BY cnt DESC, owner_hash DESC LIMIT 1",
+                (rs, n) -> new OwnerCount(rs.getString(1), rs.getLong(2)),
+                bucketKey);
+        if (largest.isEmpty()) {
+            warnCapacity(now);
+            return false;
+        }
+        OwnerCount top = largest.getFirst();
+        Long callerCountObj = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM rate_limit_buckets WHERE owner_hash = ? AND bucket_key <> ?",
+                Long.class, callerOwnerHash, bucketKey);
+        long callerCount = callerCountObj == null ? 0L : callerCountObj;
+        if (callerCount >= top.count()) {
+            warnCapacity(now);
+            return false;
+        }
+        List<String> victims = jdbc.query(
+                "SELECT bucket_key FROM rate_limit_buckets "
+                        + "WHERE owner_hash = ? AND bucket_key <> ? "
+                        + "ORDER BY is_subject DESC, updated_at_ms DESC, bucket_key DESC "
+                        + "LIMIT 1 FOR UPDATE SKIP LOCKED",
+                (rs, n) -> rs.getString(1),
+                top.ownerHash(), bucketKey);
+        if (victims.isEmpty()) {
+            warnCapacity(now);
+            return false;
+        }
+        String victimKey = victims.getFirst();
+        jdbc.update("DELETE FROM rate_limit_entries WHERE bucket_key = ?", victimKey);
+        jdbc.update("DELETE FROM rate_limit_buckets WHERE bucket_key = ?", victimKey);
+        return true;
+    }
+
+    private void warnCapacity(long now) {
+        long prev = lastCapacityWarnAt.get();
+        if ((prev == Long.MIN_VALUE || now - prev >= CAPACITY_WARN_INTERVAL_MS)
+                && lastCapacityWarnAt.compareAndSet(prev, now)) {
+            log.warn("Rate limiter reached its {} key capacity", maxTrackedBuckets);
+        }
     }
 
     static String encodeKey(Key key) {
