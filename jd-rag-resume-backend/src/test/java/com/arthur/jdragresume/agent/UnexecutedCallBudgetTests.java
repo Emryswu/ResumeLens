@@ -109,8 +109,7 @@ class UnexecutedCallBudgetTests {
     /** Second line of defence: a refusal written straight to ToolEnvelope.error would be counted as executed again. */
     @Test
     void everyRefusalInAgentLoopGoesThroughTheSingleExit() throws IOException {
-        String source = AgentSources.excluding("AgentChatService.java", "BrowserTaskOutcomes.java",
-                "ConversationStore.java", "TranscriptPolicy.java");
+        String source = AgentSources.rewriting(UnexecutedCallBudgetTests::keepGuardedCalls);
         assertEquals(1, count(source, "ToolEnvelope.error("), "only executionFailure may build a plain error envelope");
         assertEquals(1, count(source, "ToolEnvelope.notExecuted("), "only rejectBeforeExecution may build a refusal");
         assertTrue(body(source, "executionFailure").contains("ToolEnvelope.error("));
@@ -136,6 +135,47 @@ class UnexecutedCallBudgetTests {
                 beginDeferred.lastIndexOf("} catch", failure)).strip();
         assertTrue(guarded.startsWith("begin = tool.begin(") && guarded.indexOf(';') == guarded.length() - 1,
                 "only tool.begin may share a try with recordFailure, found: " + guarded);
+    }
+
+    /** These existing boundary outcomes are not refusals emitted by the execution loop. */
+    private static final Map<String, List<String>> BOUNDARY_ERRORS = Map.of(
+            "AgentChatService.java", List.of(
+                    "call.name(), TranscriptPolicy.DID_NOT_CONFIRM, \"操作未确认\"",
+                    "call.name(), TranscriptPolicy.DID_NOT_CONFIRM, \"用户没有确认就继续提问，此操作未执行\""),
+            "BrowserTaskOutcomes.java", List.of(
+                    """
+                    tool, EXPIRED, "等待浏览器返回采集结果超过 " + timeoutSeconds
+                    + " 秒，这次采集已作废，结果没有保存。告诉用户超时了，可以检查插件后重新发起。"
+                    """.strip().replaceAll("\\s+", " "),
+                    "tool, UNKNOWN, \"服务端没有在等待这次采集（可能已经超时作废、被新的采集替换，或服务重启过），结果没有保存。\"",
+                    "tool, CANCELLED, \"用户取消了这次采集，没有保存任何岗位。不要自动重新发起。\"",
+                    "tool, ABANDONED, \"用户没有等采集完成就继续提问，这次采集的结果不会使用，没有保存任何岗位。\""),
+            "ConversationStore.java", List.of("call.name(), code, message"),
+            "TranscriptPolicy.java", List.of("call.name(), DID_NOT_CONFIRM, \"用户没有确认就继续提问，此操作未执行\""));
+
+    @Test
+    void eachBoundaryExceptionAllowsOnlyOneExactCallInItsOwnFile() {
+        String known = "ToolEnvelope.error(call.name(), code, message)";
+        String extra = "ToolEnvelope.error(call.name(), \"NEW_REFUSAL\", message)";
+        String refusal = "ToolEnvelope.notExecuted(call.name(), code, message)";
+        assertEquals(0, count(keepGuardedCalls("ConversationStore.java", known), "ToolEnvelope.error("));
+        assertEquals(1, count(keepGuardedCalls("ConversationStore.java", known + ";\n" + known), "ToolEnvelope.error("));
+        assertEquals(1, count(keepGuardedCalls("ConversationStore.java", extra), "ToolEnvelope.error("));
+        assertEquals(1, count(keepGuardedCalls("AgentLoop.java", known), "ToolEnvelope.error("));
+        assertEquals(1, count(keepGuardedCalls("ConversationStore.java", refusal), "ToolEnvelope.notExecuted("));
+    }
+
+    private static String keepGuardedCalls(String file, String source) {
+        List<String> allowed = new ArrayList<>(BOUNDARY_ERRORS.getOrDefault(file, List.of()));
+        String opening = "ToolEnvelope.error(";
+        StringBuilder guarded = new StringBuilder(source);
+        for (int at = source.indexOf(opening); at >= 0; at = source.indexOf(opening, at + opening.length())) {
+            String args = arguments(source, at + opening.length()).strip().replaceAll("\\s+", " ");
+            if (allowed.remove(args)) {
+                guarded.replace(at, at + opening.length(), " ".repeat(opening.length()));
+            }
+        }
+        return guarded.toString();
     }
 
     private static String arguments(String source, int start) {
