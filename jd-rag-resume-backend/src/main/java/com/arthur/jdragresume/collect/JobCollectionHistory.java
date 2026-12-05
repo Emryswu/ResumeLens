@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -13,15 +14,17 @@ import java.util.Optional;
 public class JobCollectionHistory {
     private final JdbcTemplate jdbc;
     private final CurrentUserService users;
+    private final Clock clock;
 
-    public JobCollectionHistory(JdbcTemplate jdbc, CurrentUserService users) {
+    public JobCollectionHistory(JdbcTemplate jdbc, CurrentUserService users, Clock clock) {
         this.jdbc = jdbc;
         this.users = users;
+        this.clock = clock;
     }
 
     @Transactional
     public void record(CollectRequest request, CollectionResult result) {
-        LocalDateTime completedAt = LocalDateTime.now();
+        LocalDateTime completedAt = LocalDateTime.now(clock);
         jdbc.update("""
                 INSERT INTO latest_job_collection
                     (user_id, keyword, city, experience, max_pages, pages_read, status, completed_at)

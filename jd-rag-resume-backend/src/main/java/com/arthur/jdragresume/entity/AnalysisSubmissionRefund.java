@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.entity;
 
+import com.arthur.jdragresume.common.AppTime;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -32,7 +33,7 @@ public class AnalysisSubmissionRefund {
 
     @PrePersist
     void prePersist() {
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = AppTime.now();
     }
 
     public Long getId() {
