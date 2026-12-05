@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.service;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.agent.MutableClock;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -30,6 +31,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ExtensionCollectTicketServiceJdbcTests {
+    @Test
+    void ticketHashUsesUtf8AndFullLowercaseHex() {
+        assertEquals("445f2a03edd3806f74085ac9db260f58b5afd8c8d7228ffd1caadec6fd8c4fa4",
+                Sha256.hex("票据\nA"));
+    }
+
     private static final PlatformTransactionManager NOOP_TX = new PlatformTransactionManager() {
         @Override
         public TransactionStatus getTransaction(TransactionDefinition definition) {
@@ -58,7 +65,7 @@ class ExtensionCollectTicketServiceJdbcTests {
         assertEquals(1, table.size());
         StoredTicket stored = table.values().iterator().next();
         assertNotEquals(ticket, stored.ticketHash());
-        assertEquals(ExtensionCollectTicketService.sha256Hex(ticket), stored.ticketHash());
+        assertEquals(Sha256.hex(ticket), stored.ticketHash());
         assertTrue(stored.ticketHash().matches("[0-9a-f]{64}"));
         assertEquals("bt_multi_1", stored.taskId());
         assertEquals("collectBossJobs", stored.action());
@@ -159,7 +166,7 @@ class ExtensionCollectTicketServiceJdbcTests {
         clock.advance(Duration.ofSeconds(61));
         // Second issue > 60s later triggers opportunistic cleanup in its own REQUIRES_NEW transaction.
         String fresh = service.issue("bt_tx_new", "verifyBossJob", clock.instant().plusSeconds(60));
-        assertFalse(table.containsKey(ExtensionCollectTicketService.sha256Hex(expired)));
+        assertFalse(table.containsKey(Sha256.hex(expired)));
         assertTrue(service.consume("bt_tx_new", "verifyBossJob", fresh));
         assertEquals(0, service.cleanupExpired());
 

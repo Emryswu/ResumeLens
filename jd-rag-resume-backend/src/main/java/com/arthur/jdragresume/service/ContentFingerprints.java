@@ -1,14 +1,11 @@
 package com.arthur.jdragresume.service;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.dto.analysis.JobSnapshot;
 import com.arthur.jdragresume.entity.AnalysisHistory;
 import com.arthur.jdragresume.entity.JobDescription;
 import com.arthur.jdragresume.entity.Resume;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Locale;
 
 public final class ContentFingerprints {
@@ -60,13 +57,6 @@ public final class ContentFingerprints {
     }
 
     private static String digest(String... parts) {
-        String canonical = String.join("\n", parts);
-        try {
-            byte[] bytes = MessageDigest.getInstance("SHA-256")
-                    .digest(canonical.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(bytes);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 is unavailable", ex);
-        }
+        return Sha256.hex(String.join("\n", parts));
     }
 }

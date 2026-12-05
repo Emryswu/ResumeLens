@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.service;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.common.LogSafe;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,13 +15,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -115,7 +114,7 @@ public class ExtensionCollectTicketService {
         byte[] raw = new byte[TICKET_BYTES];
         RANDOM.nextBytes(raw);
         String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        String ticketHash = sha256Hex(ticket);
+        String ticketHash = Sha256.hex(ticket);
         long nowMs = clock.instant().toEpochMilli();
         store.issue(ticketHash, taskId, action, expiresAt.toEpochMilli(), nowMs);
         return ticket;
@@ -128,7 +127,7 @@ public class ExtensionCollectTicketService {
                 || ticket == null || ticket.isBlank() || ticket.length() > MAX_TICKET_LENGTH) {
             return false;
         }
-        String ticketHash = sha256Hex(ticket);
+        String ticketHash = Sha256.hex(ticket);
         return store.consume(ticketHash, taskId, action, nowMs);
     }
 
@@ -147,15 +146,6 @@ public class ExtensionCollectTicketService {
 
     boolean isJdbcBacked() {
         return store instanceof JdbcTicketStore;
-    }
-
-    static String sha256Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 is unavailable", ex);
-        }
     }
 
     interface TicketStore {

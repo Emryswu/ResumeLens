@@ -284,10 +284,6 @@ final class JobSearchWorkflow {
         return candidates;
     }
 
-    private static boolean refusedByBudget(JsonNode result) {
-        return BUDGET_ERROR.equals(result.path("error").path("code").asText());
-    }
-
     /** The budget check for any tool in {@link #BOSS_TOOLS}; null means the call may run. */
     static String refuse(Snapshot snapshot, String toolName, JsonNode arguments) {
         if (!VERIFY_TOOL.equals(toolName)) return refuse(snapshot, arguments);
