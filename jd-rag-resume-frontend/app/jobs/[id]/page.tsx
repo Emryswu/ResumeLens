@@ -8,27 +8,8 @@ import { EmptyState, ErrorState, Skeleton } from "../../components/StateBlock";
 import { useEntityDetail } from "../../components/use-entity-detail";
 import { useSessionUser } from "../../components/use-session-user";
 import type { Job } from "../../lib/api";
+import { EMPTY_JOB_FORM, jobFormFrom } from "../../workspace/workspace-helpers";
 import { workspaceHref } from "../../workspace-nav";
-
-const EMPTY_FORM = {
-  title: "",
-  companyName: "",
-  location: "",
-  employmentType: "全职",
-  description: "",
-  requirements: "",
-};
-
-function toJobForm(data: Job) {
-  return {
-    title: data.title || "",
-    companyName: data.companyName || "",
-    location: data.location || "",
-    employmentType: data.employmentType || "全职",
-    description: data.description || "",
-    requirements: data.requirements || "",
-  };
-}
 
 export default function JobDetailPage() {
   const { user, logout } = useSessionUser();
@@ -50,15 +31,15 @@ export default function JobDetailPage() {
     remove,
     cancelEdit,
     clearMessages,
-  } = useEntityDetail<Job, typeof EMPTY_FORM>({
+  } = useEntityDetail<Job, typeof EMPTY_JOB_FORM>({
     endpoint: "/api/job-descriptions",
     invalidIdMessage: "无效的职位 ID",
     loadErrorMessage: "加载职位失败",
     savedNotice: "职位已更新",
     confirmDeleteMessage: (id) => `确认删除职位 #${id}？`,
     listHref: workspaceHref("jobs"),
-    emptyForm: EMPTY_FORM,
-    toForm: toJobForm,
+    emptyForm: EMPTY_JOB_FORM,
+    toForm: jobFormFrom,
   });
 
   return (

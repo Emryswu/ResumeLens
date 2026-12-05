@@ -25,6 +25,17 @@ export const EMPTY_JOB_FORM = {
 export type ResumeFormState = typeof EMPTY_RESUME_FORM;
 export type JobFormState = typeof EMPTY_JOB_FORM;
 
+export function jobFormFrom(data: Job): JobFormState {
+  return {
+    title: data.title || "",
+    companyName: data.companyName || "",
+    location: data.location || "",
+    employmentType: data.employmentType || "全职",
+    description: data.description || "",
+    requirements: data.requirements || "",
+  };
+}
+
 export const HISTORY_PAGE_SIZE = 20;
 export const JOB_PAGE_SIZE = 50;
 
