@@ -19,7 +19,8 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     Optional<RefreshToken> findByTokenHashForUpdate(@Param("tokenHash") String tokenHash);
 
     @Modifying
-    @Query("update RefreshToken token set token.revokedAt = :revokedAt "
+    @Query("update RefreshToken token set token.revokedAt = :revokedAt, "
+            + "token.revokeReason = 'TOKEN_REUSED' "
             + "where token.familyId = :familyId and token.revokedAt is null")
     int revokeActiveFamily(
             @Param("familyId") String familyId,
@@ -28,7 +29,7 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
 
     @Modifying
     @Query("update RefreshToken token set token.revokedAt = :revokedAt, "
-            + "token.replacedByHash = :reason "
+            + "token.revokeReason = :reason "
             + "where token.user.id = :userId and token.revokedAt is null")
     int revokeActiveForUser(
             @Param("userId") Long userId,

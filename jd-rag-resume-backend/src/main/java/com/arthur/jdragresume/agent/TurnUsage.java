@@ -42,31 +42,78 @@ record TurnUsage(int toolSteps, int modelCalls, int corrections, int corrections
      * every call has been reached, so the transcript alone decides.
      */
     static TurnUsage of(List<AgentMessage> transcript, ObjectMapper mapper, Set<String> unreached) {
-        int toolSteps = 0;
-        int modelCalls = 0;
-        int corrections = 0;
-        int correctionsSincePlan = 0;
-        boolean planAccepted = false;
-        List<AgentMessage.ToolCall> batch = List.of();
-        Set<String> open = new HashSet<>();
-        boolean corrected = false;
-        for (AgentMessage message : transcript.subList(turnStart(transcript), transcript.size())) {
+        if (transcript instanceof Source source) {
+            return source.turnUsage(unreached);
+        }
+        Tracker tracker = new Tracker(mapper);
+        tracker.acceptAll(transcript.subList(turnStart(transcript), transcript.size()));
+        return tracker.snapshot(unreached);
+    }
+
+    interface Source {
+        TurnUsage turnUsage(Set<String> unreached);
+
+        default JsonNode parsedEnvelope(AgentMessage message) {
+            return null;
+        }
+
+        default void cacheEnvelope(AgentMessage message, JsonNode envelope) {
+        }
+    }
+
+    static final class Tracker {
+        private final ObjectMapper mapper;
+        private int toolSteps;
+        private int modelCalls;
+        private int corrections;
+        private int correctionsSincePlan;
+        private boolean planAccepted;
+        private List<AgentMessage.ToolCall> batch = List.of();
+        private final Set<String> open = new HashSet<>();
+        private boolean corrected;
+
+        Tracker(ObjectMapper mapper) {
+            this.mapper = mapper;
+        }
+
+        void reset(List<AgentMessage> transcript) {
+            toolSteps = 0;
+            modelCalls = 0;
+            corrections = 0;
+            correctionsSincePlan = 0;
+            planAccepted = false;
+            batch = List.of();
+            open.clear();
+            corrected = false;
+            acceptAll(transcript.subList(turnStart(transcript), transcript.size()));
+        }
+
+        void acceptAll(List<AgentMessage> messages) {
+            for (AgentMessage message : messages) {
+                accept(message, null);
+            }
+        }
+
+        void accept(AgentMessage message, JsonNode parsedEnvelope) {
             if (AgentMessage.ASSISTANT.equals(message.role())) {
                 // Only the last batch can still be running; ids are unique within a batch only.
                 toolSteps += waiting(open, Set.of());
                 modelCalls++;
                 batch = message.hasToolCalls() ? message.toolCalls() : List.of();
-                open = new HashSet<>();
-                for (AgentMessage.ToolCall call : batch) if (!AgentPlan.TOOL.equals(call.name())) open.add(call.id());
+                open.clear();
+                for (AgentMessage.ToolCall call : batch) {
+                    if (!AgentPlan.TOOL.equals(call.name())) open.add(call.id());
+                }
                 corrected = false;
-                continue;
+                return;
             }
-            if (!AgentMessage.TOOL.equals(message.role())) continue;
-            AgentMessage.ToolCall call = batch.stream().filter(item -> item.id().equals(message.toolCallId()))
+            if (!AgentMessage.TOOL.equals(message.role())) return;
+            AgentMessage.ToolCall call = batch.stream()
+                    .filter(item -> item.id().equals(message.toolCallId()))
                     .findFirst().orElse(null);
-            if (call == null) continue;
+            if (call == null) return;
             open.remove(call.id());
-            JsonNode result = read(mapper, message.content());
+            JsonNode result = parsedEnvelope != null ? parsedEnvelope : read(mapper, message.content());
             String code = result.path("error").path("code").asText();
             if (AgentPlan.TOOL.equals(call.name()) && result.path("planAccepted").asBoolean(false)) {
                 planAccepted = true;
@@ -78,10 +125,15 @@ record TurnUsage(int toolSteps, int modelCalls, int corrections, int corrections
                 correctionsSincePlan++;
             }
             if (!AgentPlan.TOOL.equals(call.name())
-                    && (ToolEnvelope.executed(result) || !NOT_STEPPED.contains(code))) toolSteps++;
+                    && (ToolEnvelope.executed(result) || !NOT_STEPPED.contains(code))) {
+                toolSteps++;
+            }
         }
-        toolSteps += waiting(open, unreached);
-        return new TurnUsage(toolSteps, modelCalls, corrections, correctionsSincePlan, planAccepted);
+
+        TurnUsage snapshot(Set<String> unreached) {
+            return new TurnUsage(toolSteps + waiting(open, unreached), modelCalls,
+                    corrections, correctionsSincePlan, planAccepted);
+        }
     }
 
     private static int waiting(Set<String> open, Set<String> unreached) {

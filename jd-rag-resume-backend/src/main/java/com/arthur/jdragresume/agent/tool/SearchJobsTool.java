@@ -13,6 +13,8 @@ import com.arthur.jdragresume.collect.JobCollectionHistory;
 
 @Component
 public class SearchJobsTool implements AgentTool {
+    public static final String TOOL = "search_jobs";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     private static final int PAGE_SIZE = 10;
@@ -28,7 +30,7 @@ public class SearchJobsTool implements AgentTool {
 
     @Override
     public String name() {
-        return "search_jobs";
+        return TOOL;
     }
 
     @Override

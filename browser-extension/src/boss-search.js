@@ -77,17 +77,19 @@
     }
     const conversationId = value.conversationId === undefined ? taskId : value.conversationId;
     if (typeof conversationId !== "string" || !TASK_ID_PATTERN.test(conversationId)) return invalid("conversationId 格式不正确");
-    if (value.pageAllowance !== undefined && (!Number.isInteger(value.pageAllowance) || value.pageAllowance < 1 || value.pageAllowance > maxPages)) return invalid("pageAllowance 超出本次页数");
-    if (value.budgetDate !== undefined && (typeof value.budgetDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.budgetDate))) return invalid("budgetDate 格式不正确");
+    const pageAllowance = value.pageAllowance;
+    if (!Number.isInteger(pageAllowance) || pageAllowance < 1 || pageAllowance > maxPages) return invalid("pageAllowance 超出本次页数或缺失");
+    const budgetDate = value.budgetDate;
+    if (!isValidBudgetDate(budgetDate)) return invalid("budgetDate 格式不正确或缺失");
     return { ok: true, command: Object.freeze({ taskId, keyword, city, maxPages, experience, conversationId,
-      ...(value.broadSearch === true ? { broadSearch: true } : {}),
-      ...(value.pageAllowance !== undefined ? { pageAllowance: value.pageAllowance } : {}),
-      ...(value.budgetDate !== undefined ? { budgetDate: value.budgetDate } : {}) }) };
+      pageAllowance, budgetDate,
+      ...(value.broadSearch === true ? { broadSearch: true } : {}) }) };
   }
 
   /** Detail verification accepts only an existing BOSS posting, never an arbitrary URL. */
   function validateDetailCommand(value) {
-    const taskId = typeof value?.taskId === "string" ? value.taskId : "";
+    if (!value || typeof value !== "object") return invalid("采集指令格式不正确");
+    const taskId = typeof value.taskId === "string" ? value.taskId : "";
     if (!TASK_ID_PATTERN.test(taskId)) return invalid("taskId 格式不正确");
     const jobId = value.jobId;
     const sourceJobId = value.sourceJobId;
@@ -114,12 +116,13 @@
     }
     const conversationId = value.conversationId === undefined ? taskId : value.conversationId;
     if (typeof conversationId !== "string" || !TASK_ID_PATTERN.test(conversationId)) return invalid("conversationId 格式不正确");
-    if (value.pageAllowance !== undefined && value.pageAllowance !== 1) return invalid("详情核实只能分配 1 页");
-    if (value.budgetDate !== undefined && (typeof value.budgetDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.budgetDate))) return invalid("budgetDate 格式不正确");
+    const pageAllowance = value.pageAllowance;
+    if (pageAllowance !== 1) return invalid("详情核实必须且只能分配 1 页");
+    const budgetDate = value.budgetDate;
+    if (!isValidBudgetDate(budgetDate)) return invalid("budgetDate 格式不正确或缺失");
     return { ok: true, command: Object.freeze({
       taskId, mode: "detail", jobId, sourceJobId, sourceUrl: url.href, conversationId,
-      ...(value.pageAllowance !== undefined ? { pageAllowance: value.pageAllowance } : {}),
-      ...(value.budgetDate !== undefined ? { budgetDate: value.budgetDate } : {}),
+      pageAllowance, budgetDate,
     }) };
   }
 
@@ -144,6 +147,12 @@
     } catch {
       return false;
     }
+  }
+
+  function isValidBudgetDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
   }
 
   function invalid(error) {

@@ -4,12 +4,28 @@ const test = require("node:test");
 const search = require("../src/boss-search.js");
 
 
-const valid = { taskId: "call_1", keyword: " Java  后端 实习 ", city: "深圳", maxPages: 2 };
+const valid = {
+  taskId: "call_1",
+  keyword: " Java  后端 实习 ",
+  city: "深圳",
+  maxPages: 2,
+  pageAllowance: 2,
+  budgetDate: "2026-10-22",
+};
 
 test("a valid command is normalized and frozen", () => {
   const result = search.validateCommand(valid);
   assert.equal(result.ok, true);
-  assert.deepEqual({ ...result.command }, { taskId: "call_1", keyword: "Java 后端 实习", city: "深圳", maxPages: 2, experience: "不限", conversationId: "call_1" });
+  assert.deepEqual({ ...result.command }, {
+    taskId: "call_1",
+    keyword: "Java 后端 实习",
+    city: "深圳",
+    maxPages: 2,
+    experience: "不限",
+    conversationId: "call_1",
+    pageAllowance: 2,
+    budgetDate: "2026-10-22",
+  });
   assert.ok(Object.isFrozen(result.command));
 });
 
@@ -88,12 +104,66 @@ test("only https zhipin.com hosts count as BOSS", () => {
 
 
 test("detail command only accepts a matching BOSS job detail URL", () => {
-  const command = { taskId: "detail_1", mode: "detail", jobId: 1,
-    sourceJobId: "abc123", sourceUrl: "https://www.zhipin.com/job_detail/abc123.html" };
+  const command = {
+    taskId: "detail_1",
+    mode: "detail",
+    jobId: 1,
+    sourceJobId: "abc123",
+    sourceUrl: "https://www.zhipin.com/job_detail/abc123.html",
+    pageAllowance: 1,
+    budgetDate: "2026-10-22",
+  };
   assert.equal(search.validateDetailCommand(command).ok, true);
   assert.equal(search.validateDetailCommand({ ...command, sourceJobId: "other" }).ok, false);
   assert.equal(search.validateDetailCommand({ ...command,
     sourceUrl: "https://evil.example/job_detail/abc123.html" }).ok, false);
   assert.equal(search.validateDetailCommand({ ...command,
     sourceUrl: "https://www.zhipin.com/job_detail/abc123.html?next=1" }).ok, false);
+});
+
+test("commands and detail commands require explicit, valid pageAllowance and budgetDate", () => {
+  const detail = {
+    taskId: "detail_1",
+    mode: "detail",
+    jobId: 1,
+    sourceJobId: "abc123",
+    sourceUrl: "https://www.zhipin.com/job_detail/abc123.html",
+    pageAllowance: 1,
+    budgetDate: "2026-10-22",
+  };
+
+  for (const invalidSearch of [
+    { ...valid, pageAllowance: undefined },
+    { ...valid, pageAllowance: null },
+    { ...valid, pageAllowance: 0 },
+    { ...valid, pageAllowance: -1 },
+    { ...valid, pageAllowance: 1.5 },
+    { ...valid, pageAllowance: "2" },
+    { ...valid, pageAllowance: valid.maxPages + 1 },
+    { ...valid, budgetDate: undefined },
+    { ...valid, budgetDate: null },
+    { ...valid, budgetDate: "" },
+    { ...valid, budgetDate: "2026/10/22" },
+    { ...valid, budgetDate: "not-a-date" },
+    { ...valid, budgetDate: "2026-02-29" },
+    { ...valid, budgetDate: "2026-04-31" },
+  ]) {
+    assert.equal(search.validateCommand(invalidSearch).ok, false, JSON.stringify(invalidSearch));
+  }
+
+  for (const invalidDetail of [
+    null,
+    undefined,
+    "detail",
+    { ...detail, pageAllowance: undefined },
+    { ...detail, pageAllowance: 0 },
+    { ...detail, pageAllowance: 2 },
+    { ...detail, pageAllowance: "1" },
+    { ...detail, budgetDate: undefined },
+    { ...detail, budgetDate: "" },
+    { ...detail, budgetDate: "2026-02-29" },
+    { ...detail, budgetDate: "invalid" },
+  ]) {
+    assert.equal(search.validateDetailCommand(invalidDetail).ok, false, JSON.stringify(invalidDetail));
+  }
 });

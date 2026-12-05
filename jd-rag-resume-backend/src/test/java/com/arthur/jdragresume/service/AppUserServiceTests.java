@@ -115,6 +115,7 @@ class AppUserServiceTests {
         var updated = service.updateMe(new UserRequest(
                 "ARTHUR", "old@example.com", "New", "new-secret", "old-password"), "192.0.2.10");
         assertEquals("encoded-new-secret", user.getPasswordHash());
+        assertEquals(1, user.getPasswordVersion());
         assertEquals(1, saved);
         assertEquals(1, revoked);
         assertEquals(1, issued);
@@ -128,6 +129,7 @@ class AppUserServiceTests {
                 "ARTHUR", " New@Example.COM ", "New", null, "old-password"), "192.0.2.10");
         assertEquals("new@example.com", user.getEmail());
         assertEquals("encoded-old-password", user.getPasswordHash());
+        assertEquals(0, user.getPasswordVersion());
         assertNull(updated.refreshToken());
         assertEquals(0, revoked);
     }

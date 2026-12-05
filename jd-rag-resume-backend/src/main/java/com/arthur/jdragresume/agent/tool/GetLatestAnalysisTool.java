@@ -11,6 +11,8 @@ import java.util.Map;
 
 @Component
 public class GetLatestAnalysisTool implements AgentTool {
+    public static final String TOOL = "get_latest_analysis";
+
     @Override public boolean emptyResultIsValid() { return true; }
 
     private static final int TEXT_LIMIT = 600;
@@ -23,7 +25,7 @@ public class GetLatestAnalysisTool implements AgentTool {
 
     @Override
     public String name() {
-        return "get_latest_analysis";
+        return TOOL;
     }
 
     @Override

@@ -11,6 +11,21 @@
   const pendingHandshakes = new Map();
   const pendingCalls = new Map();
 
+  function disconnectActiveBridge(port) {
+    if (!handshakeConfirmed || port !== bridgePort) return;
+    handshakeConfirmed = false;
+    bridgeNonce = "";
+    bridgePort = null;
+    port.onmessage = null;
+    port.close?.();
+    for (const settle of [...pendingCalls.values()]) {
+      settle({ ok: false, error: "ResumeLens 网页桥接连接已断开，请重试" });
+    }
+    pendingCalls.clear();
+    window.addEventListener("message", onBridgeReady);
+    initiateHandshake();
+  }
+
   function onBridgePortMessage(nonce, port, event) {
     const data = event.data;
     if (!data || data.channel !== CHANNEL) return;
@@ -30,6 +45,10 @@
       return;
     }
     if (!handshakeConfirmed || port !== bridgePort) return;
+    if (data.direction === "bridge-disconnect" && data.nonce === bridgeNonce) {
+      disconnectActiveBridge(port);
+      return;
+    }
     if (data.direction !== "response" || typeof data.requestId !== "string") return;
     const settle = pendingCalls.get(data.requestId);
     if (!settle) return;

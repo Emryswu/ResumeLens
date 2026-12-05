@@ -17,6 +17,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class StartAnalysisTool implements AgentTool {
+    public static final String TOOL = "start_analysis";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     private final AiAnalysisService aiAnalysisService;
@@ -35,7 +37,7 @@ public class StartAnalysisTool implements AgentTool {
 
     @Override
     public String name() {
-        return "start_analysis";
+        return TOOL;
     }
 
     @Override

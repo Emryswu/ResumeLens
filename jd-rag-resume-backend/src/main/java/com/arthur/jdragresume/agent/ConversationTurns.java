@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.agent.tool.StartAnalysisTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -47,7 +48,7 @@ public final class ConversationTurns {
                     if (turn.path("confirmation").path("toolCallId").equals(data.path("toolCallId"))) {
                         turn.put("decision", data.path("errorCode").asText().equals("USER_REJECTED") ? "rejected" : "approved");
                     }
-                    if (data.path("tool").asText().equals("start_analysis") && data.path("ok").asBoolean()) {
+                    if (data.path("tool").asText().equals(StartAnalysisTool.TOOL) && data.path("ok").asBoolean()) {
                         // The tool's structured facts contain the same id as its preview; older events use the preview.
                         JsonNode id = data.path("facts").path("analysisId");
                         if (id.isNumber()) turn.set("analysisId", id);

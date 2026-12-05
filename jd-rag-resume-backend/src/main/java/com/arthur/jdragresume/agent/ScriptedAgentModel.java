@@ -1,5 +1,10 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.agent.tool.CollectBossJobsTool;
+import com.arthur.jdragresume.agent.tool.ListResumesTool;
+import com.arthur.jdragresume.agent.tool.RankJobsForResumeTool;
+import com.arthur.jdragresume.agent.tool.SearchResumeEvidenceTool;
+import com.arthur.jdragresume.agent.tool.StartAnalysisTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -48,20 +53,20 @@ public class ScriptedAgentModel implements AgentModel {
                 .anyMatch(tool -> AgentPlan.TOOL.equals(tool.name()));
         if (multiStep && !submitted) {
             return call(AgentPlan.TOOL, """
-                    {"steps":[{"tool":"list_resumes","purpose":"确定使用的简历"},
-                    {"tool":"rank_jobs_for_resume","purpose":"比较职位的粗排相似度"},
-                    {"tool":"search_resume_evidence","purpose":"查找优先职位的准备依据"}]}
-                    """);
+                    {"steps":[{"tool":"%s","purpose":"确定使用的简历"},
+                    {"tool":"%s","purpose":"比较职位的粗排相似度"},
+                    {"tool":"%s","purpose":"查找优先职位的准备依据"}]}
+                    """.formatted(ListResumesTool.TOOL, RankJobsForResumeTool.TOOL, SearchResumeEvidenceTool.TOOL));
         }
         boolean wantsAnalysis = question.contains("分析");
-        JsonNode collected = results.get("collect_boss_jobs");
+        JsonNode collected = results.get(CollectBossJobsTool.TOOL);
         if (collected != null && failed(collected)) {
             return Reply.answer(BANNER + "这次没有采集到岗位：" + errorMessage(collected));
         }
 
-        JsonNode resumes = results.get("list_resumes");
+        JsonNode resumes = results.get(ListResumesTool.TOOL);
         if (resumes == null) {
-            return call("list_resumes", "{}");
+            return call(ListResumesTool.TOOL, "{}");
         }
         if (failed(resumes)) {
             return Reply.answer(BANNER + "读取简历失败：" + errorMessage(resumes));
@@ -72,12 +77,12 @@ public class ScriptedAgentModel implements AgentModel {
         }
         long resumeId = firstResume.path("resumeId").asLong();
 
-        JsonNode ranking = results.get("rank_jobs_for_resume");
+        JsonNode ranking = results.get(RankJobsForResumeTool.TOOL);
         if (ranking == null) {
             // Collected jobs are ranked on their own, so the answer is about what was just found.
             JsonNode jobIds = collected == null ? null : collected.path("untrusted_data").path("jobIds");
             String only = jobIds == null || jobIds.isEmpty() ? "" : ",\"jobIds\":" + jobIds;
-            return call("rank_jobs_for_resume", "{\"resumeId\":" + resumeId + ",\"limit\":3" + only + "}");
+            return call(RankJobsForResumeTool.TOOL, "{\"resumeId\":" + resumeId + ",\"limit\":3" + only + "}");
         }
         if (failed(ranking)) {
             return Reply.answer(BANNER + "职位排序失败：" + errorMessage(ranking));
@@ -88,14 +93,14 @@ public class ScriptedAgentModel implements AgentModel {
         }
         long topJobId = matches.path(0).path("jobId").asLong();
 
-        JsonNode evidence = results.get("search_resume_evidence");
+        JsonNode evidence = results.get(SearchResumeEvidenceTool.TOOL);
         if (evidence == null) {
-            return call("search_resume_evidence", "{\"resumeId\":" + resumeId + ",\"jobId\":" + topJobId + "}");
+            return call(SearchResumeEvidenceTool.TOOL, "{\"resumeId\":" + resumeId + ",\"jobId\":" + topJobId + "}");
         }
 
-        JsonNode started = results.get("start_analysis");
+        JsonNode started = results.get(StartAnalysisTool.TOOL);
         if (wantsAnalysis && started == null) {
-            return call("start_analysis", "{\"resumeId\":" + resumeId + ",\"jobId\":" + topJobId + "}");
+            return call(StartAnalysisTool.TOOL, "{\"resumeId\":" + resumeId + ",\"jobId\":" + topJobId + "}");
         }
         String omitted = resumes.path("truncated").asBoolean()
                 ? "本轮简历列表省略了 " + resumes.path("omittedItems").asInt() + " 份，以下按第一份简历演示。\n" : "";

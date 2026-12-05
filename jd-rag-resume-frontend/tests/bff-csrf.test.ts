@@ -292,3 +292,62 @@ test("cross-site protection remains enforced for non-POST methods on verify and 
   assert.equal(normal.forwarded[0].get("cookie"), "jd-rag-refresh=legit");
   assert.equal(normal.forwarded[0].get("authorization"), "Bearer legit-token");
 });
+
+test("backend proxy strips spoofed x-forwarded-* and forwarded proxy headers before forwarding", async () => {
+  const spoofedHeaders = {
+    "sec-fetch-site": "same-origin",
+    origin: "http://localhost:3000",
+    "x-forwarded-proto": "https",
+    "x-forwarded-host": "evil.example.com",
+    "x-forwarded-port": "443",
+    "x-forwarded-prefix": "/internal",
+    forwarded: "for=198.51.100.7;host=evil.example.com;proto=https",
+    "x-forwarded-for": "198.51.100.8",
+    "x-real-ip": "198.51.100.9",
+    "cf-connecting-ip": "198.51.100.10",
+    "x-vercel-forwarded-for": "198.51.100.11",
+    "x-bff-client-ip": "198.51.100.12",
+  };
+
+  for (const [handler, method, path] of [
+    [GET, "GET", ["api", "resumes"]],
+    [POST, "POST", ["api", "auth", "login"]],
+  ] as const) {
+    const { response, forwarded } = await proxyThrough(handler, method, spoofedHeaders, [...path]);
+    assert.equal(response.status, 200);
+    assert.equal(forwarded.length, 1);
+    for (const name of [
+      "x-forwarded-proto",
+      "x-forwarded-host",
+      "x-forwarded-port",
+      "x-forwarded-prefix",
+      "forwarded",
+      "x-forwarded-for",
+      "x-real-ip",
+      "cf-connecting-ip",
+      "x-vercel-forwarded-for",
+    ]) {
+      assert.equal(forwarded[0].has(name), false, `${name} must be stripped`);
+    }
+    assert.equal(forwarded[0].get("x-bff-client-ip"), "127.0.0.1");
+    assert.equal(forwarded[0].get("origin"), "http://localhost:3000");
+  }
+});
+
+test("spoofed x-forwarded-proto, x-forwarded-host, and forwarded headers cannot bypass CSRF origin checks", async () => {
+  const { response, forwarded } = await proxyThrough(
+    POST,
+    "POST",
+    {
+      origin: "http://app.example.com",
+      "x-forwarded-proto": "http",
+      "x-forwarded-host": "app.example.com",
+      forwarded: "proto=http;host=app.example.com",
+    },
+    ["api", "auth", "refresh"],
+    { base: "https://app.example.com" },
+  );
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).code, "CROSS_SITE_REQUEST_BLOCKED");
+  assert.equal(forwarded.length, 0);
+});

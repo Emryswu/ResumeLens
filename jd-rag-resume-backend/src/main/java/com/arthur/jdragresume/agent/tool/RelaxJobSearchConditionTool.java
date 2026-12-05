@@ -27,7 +27,7 @@ public class RelaxJobSearchConditionTool implements AgentTool {
         this.profile = profile;
     }
 
-    @Override public String name() { return "relax_job_search_condition"; }
+    @Override public String name() { return TOOL; }
 
     @Override public String description() {
         return "仅当用户明确表示要放宽经验筛选（例如在校生找实习但也想看经验不限的岗位）时调用。"

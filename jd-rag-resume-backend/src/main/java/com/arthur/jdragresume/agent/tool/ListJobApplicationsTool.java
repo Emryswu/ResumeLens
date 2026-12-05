@@ -8,6 +8,8 @@ import java.util.Map;
 
 @Component
 public class ListJobApplicationsTool implements AgentTool {
+    public static final String TOOL = "list_job_applications";
+
     @Override public boolean emptyResultIsValid() { return true; }
 
     private final JobApplicationService applications;
@@ -16,7 +18,7 @@ public class ListJobApplicationsTool implements AgentTool {
         this.applications = applications;
     }
 
-    @Override public String name() { return "list_job_applications"; }
+    @Override public String name() { return TOOL; }
 
     @Override public String description() {
         return "读取用户手动记录的最近最多 50 条岗位投递进展、状态和备注。"

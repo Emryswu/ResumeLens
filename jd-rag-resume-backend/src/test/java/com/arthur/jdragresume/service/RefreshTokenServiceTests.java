@@ -23,7 +23,9 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RefreshTokenServiceTests {
     private RepositoryState repositoryState;
@@ -63,8 +65,43 @@ class RefreshTokenServiceTests {
         assertNotEquals(issued.value(), rotated.refreshToken().value());
         assertNotNull(current.getRevokedAt());
         assertNotNull(current.getReplacedByHash());
+        assertTrue(current.getReplacedByHash().matches("[0-9a-f]{64}"));
+        assertNull(current.getRevokeReason());
         assertEquals(2, repositoryState.saved.size());
         assertEquals(current.getFamilyId(), repositoryState.saved.getFirst().getFamilyId());
+    }
+
+    @Test
+    void logoutRevokeSetsRevokeReasonAndLeavesReplacedByHashNull() {
+        RefreshToken active = new RefreshToken();
+        active.setFamilyId("logout-family");
+        active.setTokenHash("active-hash");
+        active.setExpiresAt(LocalDateTime.of(2026, 11, 12, 8, 0));
+        repositoryState.found = Optional.of(active);
+
+        refreshTokenService.revoke("raw-logout-token");
+
+        assertEquals(LocalDateTime.of(2026, 11, 5, 8, 0), active.getRevokedAt());
+        assertEquals("LOGOUT", active.getRevokeReason());
+        assertNull(active.getReplacedByHash());
+    }
+
+    @Test
+    void expiredTokenRotateSetsExpiredRevokeReasonAndLeavesReplacedByHashNull() {
+        RefreshToken expired = new RefreshToken();
+        expired.setFamilyId("expired-family");
+        expired.setTokenHash("expired-hash");
+        expired.setExpiresAt(LocalDateTime.of(2026, 11, 5, 8, 0));
+        repositoryState.found = Optional.of(expired);
+
+        BusinessException error = assertThrows(
+                BusinessException.class, () -> refreshTokenService.rotate("raw-expired-token")
+        );
+
+        assertEquals("REFRESH_TOKEN_EXPIRED", error.getCode());
+        assertEquals(LocalDateTime.of(2026, 11, 5, 8, 0), expired.getRevokedAt());
+        assertEquals("EXPIRED", expired.getRevokeReason());
+        assertNull(expired.getReplacedByHash());
     }
 
     @Test
@@ -89,14 +126,16 @@ class RefreshTokenServiceTests {
     void passwordChangeRevokedTokenIsInvalidInsteadOfReused() {
         RefreshToken revoked = new RefreshToken();
         revoked.setFamilyId("previous-session");
-        revoked.setRevokedAt(LocalDateTime.now().minusSeconds(1));
-        revoked.setReplacedByHash("PASSWORD_CHANGED");
+        revoked.setRevokedAt(LocalDateTime.now(clock).minusSeconds(1));
+        revoked.setRevokeReason("PASSWORD_CHANGED");
         repositoryState.found = Optional.of(revoked);
 
         BusinessException error = assertThrows(
                 BusinessException.class, () -> refreshTokenService.rotate("previous-token")
         );
         assertEquals("REFRESH_TOKEN_INVALID", error.getCode());
+        assertNull(revoked.getReplacedByHash());
+        assertNull(repositoryState.revokedFamilyId);
     }
 
     @Test

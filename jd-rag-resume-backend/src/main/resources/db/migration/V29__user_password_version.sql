@@ -1,0 +1,1 @@
+ALTER TABLE app_user ADD COLUMN password_version INT NOT NULL DEFAULT 0;

@@ -26,6 +26,9 @@ public class AppUser extends AuditableEntity {
     @Column(nullable = false, length = 255)
     private String passwordHash;
 
+    @Column(nullable = false)
+    private int passwordVersion = 0;
+
     public Long getId() {
         return id;
     }
@@ -60,5 +63,17 @@ public class AppUser extends AuditableEntity {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public int getPasswordVersion() {
+        return passwordVersion;
+    }
+
+    public void setPasswordVersion(int passwordVersion) {
+        this.passwordVersion = passwordVersion;
+    }
+
+    public void incrementPasswordVersion() {
+        this.passwordVersion++;
     }
 }

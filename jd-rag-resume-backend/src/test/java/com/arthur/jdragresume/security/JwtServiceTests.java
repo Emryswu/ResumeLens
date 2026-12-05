@@ -44,13 +44,52 @@ class JwtServiceTests {
     }
 
     @Test
-    void validRoundTripExtractsUsernameAndUserId() {
+    void validRoundTripExtractsUsernameUserIdAndPasswordVersion() {
         JwtService service = jwtService(15);
-        String token = service.generateToken(user(42L, "arthur"));
+        AppUser appUser = user(42L, "arthur");
+        String token = service.generateToken(appUser);
 
         assertTrue(service.isTokenValid(token));
         assertEquals("arthur", service.extractUsername(token));
         assertEquals(42L, service.extractUserId(token));
+        assertEquals(0, service.extractPasswordVersion(token));
+
+        appUser.incrementPasswordVersion();
+        String updatedToken = service.generateToken(appUser);
+        assertEquals(1, service.extractPasswordVersion(updatedToken));
+    }
+
+    @Test
+    void missingOrInvalidPasswordVersionReturnsNull() throws Exception {
+        JwtService service = jwtService(15);
+        long exp = clock.instant().plusSeconds(900).getEpochSecond();
+
+        Map<String, Object> missingPv = new LinkedHashMap<>();
+        missingPv.put("sub", "arthur");
+        missingPv.put("uid", 42L);
+        missingPv.put("exp", exp);
+        assertNull(service.extractPasswordVersion(signRaw(missingPv)));
+
+        Map<String, Object> negativePv = new LinkedHashMap<>();
+        negativePv.put("sub", "arthur");
+        negativePv.put("uid", 42L);
+        negativePv.put("pv", -1);
+        negativePv.put("exp", exp);
+        assertNull(service.extractPasswordVersion(signRaw(negativePv)));
+
+        Map<String, Object> stringPv = new LinkedHashMap<>();
+        stringPv.put("sub", "arthur");
+        stringPv.put("uid", 42L);
+        stringPv.put("pv", "1");
+        stringPv.put("exp", exp);
+        assertNull(service.extractPasswordVersion(signRaw(stringPv)));
+
+        Map<String, Object> floatPv = new LinkedHashMap<>();
+        floatPv.put("sub", "arthur");
+        floatPv.put("uid", 42L);
+        floatPv.put("pv", 1.5);
+        floatPv.put("exp", exp);
+        assertNull(service.extractPasswordVersion(signRaw(floatPv)));
     }
 
     @Test

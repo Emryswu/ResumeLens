@@ -51,6 +51,7 @@ public class JwtService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("sub", user.getUsername());
         payload.put("uid", user.getId());
+        payload.put("pv", user.getPasswordVersion());
         payload.put("iat", now.getEpochSecond());
         payload.put("exp", expiresAt.getEpochSecond());
 
@@ -65,6 +66,17 @@ public class JwtService {
     public Long extractUserId(String token) {
         Object uid = parsePayload(token).get("uid");
         return uid instanceof Number number && number.longValue() > 0 ? number.longValue() : null;
+    }
+
+    public Integer extractPasswordVersion(String token) {
+        Object pv = parsePayload(token).get("pv");
+        if (pv instanceof Integer version && version >= 0) {
+            return version;
+        }
+        if (pv instanceof Long version && version >= 0 && version <= Integer.MAX_VALUE) {
+            return version.intValue();
+        }
+        return null;
     }
 
     public boolean isTokenValid(String token) {

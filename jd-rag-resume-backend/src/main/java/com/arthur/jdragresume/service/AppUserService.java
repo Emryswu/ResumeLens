@@ -76,6 +76,7 @@ public class AppUserService {
         user.setDisplayName(request.displayName());
         if (passwordChanged) {
             user.setPasswordHash(passwordEncoder.encode(request.password()));
+            user.incrementPasswordVersion();
         }
         AppUser savedUser = appUserRepository.save(user);
         if (passwordChanged) {

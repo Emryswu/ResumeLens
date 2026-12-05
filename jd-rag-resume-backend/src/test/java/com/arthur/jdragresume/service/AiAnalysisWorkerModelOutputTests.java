@@ -31,6 +31,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What the worker does with model output that does not fully hold up, and what the user gets to see. */
@@ -193,6 +194,17 @@ class AiAnalysisWorkerModelOutputTests {
         assertEquals("AI 分析失败，请稍后重试", history.getSummary());
         assertFalse(history.getSummary().contains("Exception"));
         assertFalse(history.getSummary().contains("timed out"));
+        assertTrue(refunds.isEmpty());
+    }
+
+    @Test
+    void seriousJvmErrorsPropagateInsteadOfBeingSwallowed() {
+        AssertionError thrown = assertThrows(AssertionError.class, () -> run(() -> {
+            throw new AssertionError("simulated fatal error");
+        }));
+
+        assertEquals("simulated fatal error", thrown.getMessage());
+        assertEquals(AnalysisStatus.PENDING, history.getStatus());
         assertTrue(refunds.isEmpty());
     }
 

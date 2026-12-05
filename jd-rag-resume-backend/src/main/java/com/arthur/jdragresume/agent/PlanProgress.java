@@ -38,20 +38,22 @@ record PlanProgress(AgentPlan plan, int cursor, boolean needsReplan, int replans
             AgentMessage.ToolCall call = batch.stream().filter(item -> item.id().equals(message.toolCallId()))
                     .findFirst().orElse(null);
             if (call == null) continue;
-            JsonNode result = read(mapper, message.content());
             if (AgentPlan.TOOL.equals(call.name())) {
+                JsonNode result = read(transcript, mapper, message);
                 if (result.path("planAccepted").asBoolean(false)) {
                     progress = new PlanProgress(AgentPlan.parse(call.arguments(), mapper, registry), 0, false,
                             progress.plan == null ? progress.replans : progress.replans + 1);
                 }
-            } else if (planBatch && progress.plan != null && !progress.needsReplan
-                    && (ToolEnvelope.executed(result)
-                            || !NOT_A_STEP.contains(result.path("error").path("code").asText()))) {
-                boolean failed = !result.path("ok").asBoolean(false)
-                        || (!registry.find(call.name()).orElseThrow().emptyResultIsValid()
-                                && emptyData(result.path("untrusted_data")));
-                progress = new PlanProgress(progress.plan, failed ? progress.cursor : progress.cursor + 1,
-                        failed, progress.replans);
+            } else if (planBatch && progress.plan != null && !progress.needsReplan) {
+                JsonNode result = read(transcript, mapper, message);
+                if (ToolEnvelope.executed(result)
+                        || !NOT_A_STEP.contains(result.path("error").path("code").asText())) {
+                    boolean failed = !result.path("ok").asBoolean(false)
+                            || (!registry.find(call.name()).orElseThrow().emptyResultIsValid()
+                                    && emptyData(result.path("untrusted_data")));
+                    progress = new PlanProgress(progress.plan, failed ? progress.cursor : progress.cursor + 1,
+                            failed, progress.replans);
+                }
             }
         }
         return progress;
@@ -81,10 +83,18 @@ record PlanProgress(AgentPlan plan, int cursor, boolean needsReplan, int replans
         return false;
     }
 
-    private static JsonNode read(ObjectMapper mapper, String content) {
+    private static JsonNode read(List<AgentMessage> transcript, ObjectMapper mapper, AgentMessage message) {
+        if (transcript instanceof TurnUsage.Source source) {
+            JsonNode cached = source.parsedEnvelope(message);
+            if (cached != null) return cached;
+        }
         try {
-            JsonNode node = mapper.readTree(content);
-            return node == null ? mapper.createObjectNode() : node;
+            JsonNode node = mapper.readTree(message.content());
+            JsonNode resolved = node == null ? mapper.createObjectNode() : node;
+            if (transcript instanceof TurnUsage.Source source) {
+                source.cacheEnvelope(message, resolved);
+            }
+            return resolved;
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalStateException("invalid server tool envelope", ex);
         }

@@ -1,5 +1,10 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.agent.tool.CollectBossJobsTool;
+import com.arthur.jdragresume.agent.tool.GetJobSearchPreferencesTool;
+import com.arthur.jdragresume.agent.tool.GetResumeTool;
+import com.arthur.jdragresume.agent.tool.ListResumesTool;
+import com.arthur.jdragresume.agent.tool.RankJobsForResumeTool;
 import com.arthur.jdragresume.collect.BrowserExtensionJobCollector;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,22 +50,23 @@ final class ScriptedJobSearch {
 
     AgentModel.Reply next(String question, List<AgentMessage> transcript, int lastUser,
                          Map<String, JsonNode> results, Map<String, JsonNode> history) {
-        JsonNode collected = results.get("collect_boss_jobs");
+        JsonNode collected = results.get(CollectBossJobsTool.TOOL);
         if (failed(collected)) return answer("这次没有采集到岗位：" + error(collected));
-        JsonNode read = results.get("get_resume");
+        JsonNode read = results.get(GetResumeTool.TOOL);
         if (failed(read)) return answer("读取简历失败：" + error(read));
         Direction requested = direction(question);
-        JsonNode selected = history.containsKey("get_resume") ? history.get("get_resume").path("untrusted_data") : null;
+        JsonNode selected = history.containsKey(GetResumeTool.TOOL)
+                ? history.get(GetResumeTool.TOOL).path("untrusted_data") : null;
         boolean replace = read == null && (question.contains("最新") || question.contains("换简历") || question.contains("新上传"));
         if (selected == null || !selected.hasNonNull("resumeId") || replace
                 || requested != null && requested != direction(selected)) {
-            JsonNode listed = results.get("list_resumes");
-            if (listed == null) return call("list_resumes", Map.of());
+            JsonNode listed = results.get(ListResumesTool.TOOL);
+            if (listed == null) return call(ListResumesTool.TOOL, Map.of());
             if (failed(listed)) return answer("读取简历失败：" + error(listed));
             JsonNode page = listed.path("untrusted_data");
             if (listed.path("truncated").asBoolean()) return answer("简历列表被截断了，请先指定求职方向，避免遗漏其他方向的简历。");
             if (page.path("page").asInt() + 1 < page.path("totalPages").asInt(1)) {
-                return call("list_resumes", Map.of("page", page.path("page").asInt() + 1));
+                return call(ListResumesTool.TOOL, Map.of("page", page.path("page").asInt() + 1));
             }
             List<JsonNode> candidates = candidates(transcript, lastUser);
             if (candidates.isEmpty()) return answer("你还没有上传简历，请先上传简历或告诉我想找的方向。");
@@ -73,15 +79,15 @@ final class ScriptedJobSearch {
             }
             JsonNode chosen = matching.stream().max(Comparator.<JsonNode, String>comparing(row -> row.path("updatedAt").asText())
                     .thenComparingLong(row -> row.path("resumeId").asLong())).orElseThrow();
-            return call("get_resume", Map.of("resumeId", chosen.path("resumeId").asLong()));
+            return call(GetResumeTool.TOOL, Map.of("resumeId", chosen.path("resumeId").asLong()));
         }
         Direction target = direction(selected);
         if (target == null) return answer("已读《" + selected.path("title").asText() + "》，暂时无法确定方向。你想找哪类岗位？");
         String basis = requested == null ? "按你的《" + selected.path("title").asText() + "》简历推断，先找" + target.label() + "方向。"
                 : "本次使用《" + selected.path("title").asText() + "》，按你指定的" + requested.label() + "方向查找。";
         if (collected == null) {
-            JsonNode savedPreferences = history.get("get_job_search_preferences");
-            if (savedPreferences == null) return call("get_job_search_preferences", Map.of());
+            JsonNode savedPreferences = history.get(GetJobSearchPreferencesTool.TOOL);
+            if (savedPreferences == null) return call(GetJobSearchPreferencesTool.TOOL, Map.of());
             if (failed(savedPreferences)) return answer("读取你的求职条件失败：" + error(savedPreferences));
             String city = null;
             String experience = null;
@@ -94,7 +100,7 @@ final class ScriptedJobSearch {
             }
             if (city == null) city = "全国";
             if (experience == null) experience = "不限";
-            var reply = call("collect_boss_jobs", Map.of("keyword", target.label(), "city", city, "experience", experience, "maxPages", 1));
+            var reply = call(CollectBossJobsTool.TOOL, Map.of("keyword", target.label(), "city", city, "experience", experience, "maxPages", 1));
             return new AgentModel.Reply(BANNER + basis, reply.toolCalls());
         }
         JsonNode data = collected.path("untrusted_data");
@@ -109,7 +115,7 @@ final class ScriptedJobSearch {
                 String alternative = target.alternative();
                 if (!previous.keyword().equalsIgnoreCase(alternative)
                         && (progress.dailyPagesLeft() == null || progress.dailyPagesLeft() > 0)) {
-                    return call("collect_boss_jobs", Map.of("keyword", alternative,
+                    return call(CollectBossJobsTool.TOOL, Map.of("keyword", alternative,
                             "city", previous.city(), "experience", previous.experience(), "maxPages", 1));
                 }
             }
@@ -117,7 +123,7 @@ final class ScriptedJobSearch {
                     + progress.attempts().stream().map(JobSearchWorkflow.Attempt::keyword).toList()
                     + "。当前范围没有找到候选，不能据此断定市场上没有实习；未获取完整 JD。");
         }
-        JsonNode ranked = results.get("rank_jobs_for_resume");
+        JsonNode ranked = results.get(RankJobsForResumeTool.TOOL);
         int latestCollect = -1;
         int latestRank = -1;
         for (int i = lastUser + 1; i < transcript.size(); i++) {
@@ -125,14 +131,14 @@ final class ScriptedJobSearch {
             if (!AgentMessage.TOOL.equals(message.role())) continue;
             try {
                 String tool = mapper.readTree(message.content()).path("tool").asText();
-                if ("collect_boss_jobs".equals(tool)) latestCollect = i;
-                if ("rank_jobs_for_resume".equals(tool)) latestRank = i;
+                if (CollectBossJobsTool.TOOL.equals(tool)) latestCollect = i;
+                if (RankJobsForResumeTool.TOOL.equals(tool)) latestRank = i;
             } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
                 throw new IllegalStateException("invalid scripted tool envelope", ex);
             }
         }
         if (ranked == null || latestCollect > latestRank)
-            return call("rank_jobs_for_resume", Map.of("resumeId", selected.path("resumeId").asLong(), "jobIds", ids, "limit", 5));
+            return call(RankJobsForResumeTool.TOOL, Map.of("resumeId", selected.path("resumeId").asLong(), "jobIds", ids, "limit", 5));
         if (failed(ranked)) return answer("岗位已采集，但按《" + selected.path("title").asText() + "》排序失败：" + error(ranked));
         List<JsonNode> visible = new ArrayList<>();
         JsonNode matches = ranked.path("untrusted_data").path("matches");
@@ -142,7 +148,7 @@ final class ScriptedJobSearch {
             if (progress.attempts().size() == 1 && progress.requestedPages() < JobSearchWorkflow.MAX_PAGES
                     && (progress.dailyPagesLeft() == null || progress.dailyPagesLeft() > 0)) {
                 var previous = progress.attempts().getFirst();
-                return call("collect_boss_jobs", Map.of("keyword", target.alternative(),
+                return call(CollectBossJobsTool.TOOL, Map.of("keyword", target.alternative(),
                         "city", previous.city(), "experience", previous.experience(), "maxPages", 1));
             }
             return answer(basis + "本批岗位大多不对口，例如“" + visible.getFirst().path("title").asText()
@@ -164,7 +170,7 @@ final class ScriptedJobSearch {
             JsonNode envelope;
             try { envelope = mapper.readTree(message.content()); }
             catch (com.fasterxml.jackson.core.JsonProcessingException ex) { throw new IllegalStateException("invalid scripted tool result", ex); }
-            if ("list_resumes".equals(envelope.path("tool").asText()) && envelope.path("ok").asBoolean()) {
+            if (ListResumesTool.TOOL.equals(envelope.path("tool").asText()) && envelope.path("ok").asBoolean()) {
                 envelope.path("untrusted_data").path("resumes").forEach(row -> rows.put(row.path("resumeId").asLong(), row));
             }
         }

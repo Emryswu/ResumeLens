@@ -1,7 +1,10 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.agent.tool.CollectBossJobsTool;
+import com.arthur.jdragresume.agent.tool.RankJobsForResumeTool;
 import com.arthur.jdragresume.agent.tool.ResumeEvidenceValidator;
 import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
+import com.arthur.jdragresume.agent.tool.VerifyBossJobTool;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,7 +45,7 @@ final class RecommendationSummaryFormatter {
             Map<Long, JsonNode> pending
     ) {
         for (AgentMessage message : currentResults(transcript)) {
-            JsonNode result = readEnvelope(message.content());
+            JsonNode result = readEnvelope(transcript, message);
             if (!SubmitRecommendationsTool.TOOL.equals(result.path("tool").asText())
                     || !result.path("ok").asBoolean(false)) {
                 continue;
@@ -119,7 +122,7 @@ final class RecommendationSummaryFormatter {
     int recommendationAttempts(List<AgentMessage> transcript) {
         int count = 0;
         for (AgentMessage message : currentResults(transcript)) {
-            JsonNode result = readEnvelope(message.content());
+            JsonNode result = readEnvelope(transcript, message);
             if (SubmitRecommendationsTool.TOOL.equals(result.path("tool").asText())
                     && ToolEnvelope.executed(result)) {
                 count++;
@@ -130,7 +133,7 @@ final class RecommendationSummaryFormatter {
 
     boolean resumeEvidenceRejected(List<AgentMessage> transcript) {
         for (AgentMessage message : currentResults(transcript).reversed()) {
-            JsonNode result = readEnvelope(message.content());
+            JsonNode result = readEnvelope(transcript, message);
             if (!SubmitRecommendationsTool.TOOL.equals(result.path("tool").asText())) {
                 continue;
             }
@@ -152,7 +155,7 @@ final class RecommendationSummaryFormatter {
         boolean searchExecuted = false;
         boolean anyApproved = false;
         for (AgentMessage message : currentResults(transcript)) {
-            JsonNode result = readEnvelope(message.content());
+            JsonNode result = readEnvelope(transcript, message);
             if (!result.path("ok").asBoolean(false)) {
                 continue;
             }
@@ -177,14 +180,14 @@ final class RecommendationSummaryFormatter {
     }
 
     private static boolean isSearchProgressResult(String toolName, JsonNode data) {
-        if ("collect_boss_jobs".equals(toolName)) {
+        if (CollectBossJobsTool.TOOL.equals(toolName)) {
             return data.path("jobIds").isArray() && !data.path("jobIds").isEmpty();
         }
-        if ("rank_jobs_for_resume".equals(toolName)) {
+        if (RankJobsForResumeTool.TOOL.equals(toolName)) {
             return (data.path("items").isArray() && !data.path("items").isEmpty())
                     || (data.path("matches").isArray() && !data.path("matches").isEmpty());
         }
-        return "verify_boss_job".equals(toolName)
+        return VerifyBossJobTool.TOOL.equals(toolName)
                 && "FULL".equals(data.path("captureDepth").asText());
     }
 
@@ -221,9 +224,17 @@ final class RecommendationSummaryFormatter {
         return results;
     }
 
-    private JsonNode readEnvelope(String content) {
+    private JsonNode readEnvelope(List<AgentMessage> transcript, AgentMessage message) {
+        if (transcript instanceof TurnUsage.Source source) {
+            JsonNode cached = source.parsedEnvelope(message);
+            if (cached != null) return cached;
+        }
         try {
-            return objectMapper.readTree(content);
+            JsonNode parsed = objectMapper.readTree(message.content());
+            if (transcript instanceof TurnUsage.Source source) {
+                source.cacheEnvelope(message, parsed);
+            }
+            return parsed;
         } catch (Exception ex) {
             throw new IllegalStateException("invalid server tool envelope", ex);
         }

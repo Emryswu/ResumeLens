@@ -88,7 +88,7 @@ public class BrowserExtensionJobCollector implements JobCollector {
     }
 
     @Override
-    public Start start(CollectRequest request) {
+    public Start start(CollectRequest request, CollectionSession session) {
         if (!EXPERIENCES.contains(request.experience())) {
             throw invalidRequest("experience 必须是 BOSS 网页支持的工作经验选项：" + String.join("、", EXPERIENCES));
         }
@@ -111,7 +111,7 @@ public class BrowserExtensionJobCollector implements JobCollector {
     }
 
     @Override
-    public CollectionResult complete(CollectRequest request, JsonNode report) {
+    public CollectionResult complete(CollectRequest request, JsonNode report, CollectionSession session) {
         if (report == null || !report.isObject()) {
             throw invalidReport("report is not an object");
         }

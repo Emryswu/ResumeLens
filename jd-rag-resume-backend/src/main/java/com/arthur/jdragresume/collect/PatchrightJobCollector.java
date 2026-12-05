@@ -13,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /** HTTP client for the local persistent-browser service. It uses the extension's report validator. */
 @Component
@@ -35,18 +36,21 @@ public class PatchrightJobCollector implements JobCollector {
     }
 
     @Override public String platform() { return "BOSS"; }
-    @Override public Start start(CollectRequest request) { throw new IllegalStateException("collection session is required"); }
-    @Override public CollectionResult complete(CollectRequest request, JsonNode report) { return reports.complete(request, report); }
 
     @Override public Start start(CollectRequest request, CollectionSession session) {
-        var command = new LinkedHashMap<>(((Delegated) reports.start(request)).command());
+        Objects.requireNonNull(session, "collection session is required");
+        var command = new LinkedHashMap<>(((Delegated) reports.start(request, session)).command());
         var grant = budget.reserve(session, session.reservationId(), request.maxPages());
         command.put("pageAllowance", grant.pages());
         command.put("budgetDate", grant.date().toString());
         JsonNode report = runAction(command, session, null);
-        var result = reports.complete(request, report);
+        var result = reports.complete(request, report, session);
         int left = budget.finish(session, grant.key(), loadedPages(report));
         return new Collected(result.withDiagnostics(left, null));
+    }
+
+    @Override public CollectionResult complete(CollectRequest request, JsonNode report, CollectionSession session) {
+        return reports.complete(request, report, session);
     }
 
     JsonNode runAction(Map<String, Object> command, CollectionSession session, String switchReason) {
