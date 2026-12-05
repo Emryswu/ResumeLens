@@ -68,17 +68,9 @@ public class AgentLoop {
     static final int MAX_PROTOCOL_CORRECTIONS = 2;
 
     private final AgentModel model;
-    private final AgentToolRegistry registry;
-    private final ObjectMapper objectMapper;
-    private final AgentProperties properties;
-    private final LongSupplier clock;
-    private final BrowserTaskRegistry browserTasks;
-    private final ConversationStore conversations;
-    private final JobSearchProfile profile;
-    private final VerifyPriority verifyPriority;
+    private final AgentLoopServices services;
     private final AgentTurnPromptBuilder promptBuilder;
     private final RecommendationSummaryFormatter recommendationFormatter;
-    private final ExtensionCollectTicketService collectTickets;
 
     public AgentLoop(
             AgentModel model,
@@ -125,24 +117,20 @@ public class AgentLoop {
                      AgentProperties properties, LongSupplier clock, BrowserTaskRegistry browserTasks,
                      ConversationStore conversations, JobSearchProfile profile, VerifyPriority verifyPriority,
                      ExtensionCollectTicketService collectTickets) {
-        this.verifyPriority = verifyPriority;
-        this.profile = java.util.Objects.requireNonNull(profile);
+        this(model, new AgentLoopServices(registry, objectMapper, properties, clock, browserTasks,
+                conversations, profile, verifyPriority, collectTickets));
+    }
+
+    private AgentLoop(AgentModel model, AgentLoopServices services) {
         this.model = model;
-        this.registry = registry;
-        this.objectMapper = objectMapper;
-        this.properties = properties;
-        this.clock = clock;
-        this.browserTasks = browserTasks;
-        this.conversations = conversations;
-        this.promptBuilder = new AgentTurnPromptBuilder(registry, objectMapper, properties);
-        this.recommendationFormatter = new RecommendationSummaryFormatter(objectMapper);
-        this.collectTickets = java.util.Objects.requireNonNull(collectTickets);
+        this.services = services;
+        this.promptBuilder = new AgentTurnPromptBuilder(services.registry(), services.objectMapper(), services.properties());
+        this.recommendationFormatter = new RecommendationSummaryFormatter(services.objectMapper());
     }
 
     /** One immutable model per submitted run; do not mutate the shared loop. */
     AgentLoop withModel(AgentModel selected) {
-        return new AgentLoop(selected, registry, objectMapper, properties, clock, browserTasks,
-                conversations, profile, verifyPriority, collectTickets);
+        return new AgentLoop(selected, services);
     }
 
     private static Clock epochMillisClock(LongSupplier clock, ZoneId zone) {
@@ -153,10 +141,6 @@ public class AgentLoop {
         };
     }
 
-    private JobSearchContext searchContext(AgentToolContext context) {
-        return conversations == null || context.run() == null
-                ? JobSearchContext.empty() : conversations.searchContext(context.run());
-    }
 
     public Outcome run(
             TranscriptPolicy.Normalized input,
@@ -165,7 +149,7 @@ public class AgentLoop {
             AgentEventSink sink,
             BooleanSupplier cancelled
     ) {
-        return run(input, approval, context, sink, cancelled, clock.getAsLong());
+        return run(input, approval, context, sink, cancelled, services.clock().getAsLong());
     }
 
     /**
@@ -194,14 +178,14 @@ public class AgentLoop {
     private Outcome runInternal(TranscriptPolicy.Normalized input, TranscriptPolicy.Approval approval,
                                 AgentToolContext context, AgentEventSink sink, BooleanSupplier cancelled,
                                 long acceptedAtMs, TurnOptions options, AtomicReference<String> summary) {
-        TurnTranscript transcript = new TurnTranscript(input.messages(), sink, summary, objectMapper, properties);
-        long deadline = acceptedAtMs + properties.getTurnTimeoutSeconds() * 1000;
+        TurnTranscript transcript = new TurnTranscript(input.messages(), sink, summary, services.objectMapper(), services.properties());
+        long deadline = acceptedAtMs + services.properties().getTurnTimeoutSeconds() * 1000;
         boolean summaryReady = false;
         try {
             // An approval may have expired or been cancelled while waiting in the executor queue.
-            requireActive(deadline, cancelled);
-            summary.set(ShortTermMemory.summarize(model, objectMapper, properties, options.summary(), input.older(),
-                    callTimeout(deadline, cancelled), options.reasoningEffort()));
+            services.requireActive(deadline, cancelled);
+            summary.set(ShortTermMemory.summarize(model, services.objectMapper(), services.properties(), options.summary(), input.older(),
+                    services.callTimeout(deadline, cancelled), options.reasoningEffort()));
             summaryReady = true;
             sink.checkpoint(List.copyOf(transcript), summary.get());
             String system = promptBuilder.buildBaseSystemPrompt(summary.get(), options.memories());
@@ -218,16 +202,16 @@ public class AgentLoop {
                 if (cancelled.getAsBoolean()) {
                     return cancelled(transcript, steps);
                 }
-                long remainingMs = deadline - clock.getAsLong();
+                long remainingMs = deadline - services.clock().getAsLong();
                 if (remainingMs <= 0) {
                     return fail(sink, transcript, steps, State.TIMED_OUT, "AGENT_TIMEOUT", "本轮处理超时，请把问题拆小一些再试");
                 }
-                Duration callTimeout = Duration.ofMillis(Math.min(remainingMs, properties.getModelCallTimeoutSeconds() * 1000));
+                Duration callTimeout = Duration.ofMillis(Math.min(remainingMs, services.properties().getModelCallTimeoutSeconds() * 1000));
                 if (transcript.remainingSteps() == 0) {
                     return finishAtLimit(sink, transcript, steps, system, deadline, cancelled, options, context);
                 }
 
-                JobSearchContext currentSearch = searchContext(context);
+                JobSearchContext currentSearch = services.searchContext(context);
                 PlanProgress planned = progress(transcript);
                 boolean repairingRecommendations = recommendationFormatter.recommendationAttempts(transcript) == 1
                         || recommendationFormatter.resumeEvidenceRejected(transcript);
@@ -237,7 +221,7 @@ public class AgentLoop {
                 AgentModel.Reply reply = ToolCallIds.uniqueAgainst(transcript, model.next(stepContext.instruction(),
                         List.copyOf(transcript), stepContext.tools(), callTimeout, options.reasoningEffort()));
                 steps++;
-                requireActive(deadline, cancelled);
+                services.requireActive(deadline, cancelled);
                 if (!reply.hasToolCalls()) {
                     return finishWithoutToolCalls(reply, planned, stepContext, sink, transcript, steps);
                 }
@@ -327,13 +311,13 @@ public class AgentLoop {
             throw new BusinessException("AGENT_PLAN_INVALID", "计划提交顺序无效");
         }
         AgentMessage.ToolCall call = reply.toolCalls().getFirst();
-        if (planned.plan() != null && planned.replans() >= properties.getMaxReplans()) {
+        if (planned.plan() != null && planned.replans() >= services.properties().getMaxReplans()) {
             closeCalls(reply, transcript, "AGENT_REPLAN_LIMIT", "已达到重规划上限");
             return fail(sink, transcript, steps, State.REPLAN_LIMIT, "AGENT_REPLAN_LIMIT",
                     "已达到重规划上限，保留已获得的结果");
         }
         try {
-            AgentPlan.parse(call.arguments(), objectMapper, registry);
+            AgentPlan.parse(call.arguments(), services.objectMapper(), services.registry());
         } catch (BusinessException ex) {
             if (used.corrections() < MAX_PROTOCOL_CORRECTIONS) {
                 closeCalls(reply, transcript, ex.getCode(), ex.getMessage() + "。计划未采纳，请修正后重新提交");
@@ -356,7 +340,7 @@ public class AgentLoop {
             TurnTranscript transcript,
             int steps
     ) {
-        String code = planned.needsReplan() && planned.replans() >= properties.getMaxReplans()
+        String code = planned.needsReplan() && planned.replans() >= services.properties().getMaxReplans()
                 ? "AGENT_REPLAN_LIMIT" : "AGENT_PLAN_MISMATCH";
         if ("AGENT_PLAN_MISMATCH".equals(code) && used.corrections() < MAX_PROTOCOL_CORRECTIONS) {
             closeCalls(reply, transcript, code,
@@ -405,7 +389,7 @@ public class AgentLoop {
         BrowserTaskEvent browserGate = null;
         for (int position = 0; position < calls.size(); position++) {
             AgentMessage.ToolCall call = calls.get(position);
-            requireActive(deadline, cancelled);
+            services.requireActive(deadline, cancelled);
             if (transcript.remainingSteps() == 0) {
                 rejectRemainingCalls(calls, position, transcript, "AGENT_STEP_LIMIT", "执行步数已达上限，未执行");
                 if (gate == null && browserGate == null) {
@@ -421,7 +405,7 @@ public class AgentLoop {
             }
             // From here the call holds a step, even while it waits for the browser or a confirmation.
             transcript.reach(call.id());
-            AgentTool tool = registry.find(call.name()).orElse(null);
+            AgentTool tool = services.registry().find(call.name()).orElse(null);
             boolean pauses = tool != null && (tool.requiresConfirmation() || tool instanceof DeferrableTool);
             if (pauses && browserGate != null || tool instanceof DeferrableTool && gate != null) {
                 rejectBeforeExecution(call, sink, transcript, 0, "ONE_PENDING_ACTION_AT_A_TIME",
@@ -471,7 +455,7 @@ public class AgentLoop {
     }
 
     private boolean isRecommendationFinished(TurnTranscript transcript) {
-        JsonNode result = TurnTranscript.readEnvelope(objectMapper, transcript.getLast().content());
+        JsonNode result = TurnTranscript.readEnvelope(services.objectMapper(), transcript.getLast().content());
         return (result.path("ok").asBoolean(false)
                 && result.path("untrusted_data").path("accepted").asBoolean(false))
                 || recommendationFormatter.recommendationAttempts(transcript) >= 2
@@ -496,12 +480,12 @@ public class AgentLoop {
         String reasoning = null;
         closeOutstanding(transcript, "AGENT_STEP_LIMIT");
         try {
-            Duration timeout = callTimeout(deadline, cancelled);
+            Duration timeout = services.callTimeout(deadline, cancelled);
             steps++;
-            String closingInstruction = promptBuilder.buildClosingInstruction(system, transcript, searchContext(context));
+            String closingInstruction = promptBuilder.buildClosingInstruction(system, transcript, services.searchContext(context));
             AgentModel.Reply reply = ToolCallIds.uniqueAgainst(transcript, model.next(closingInstruction,
                     List.copyOf(transcript), List.of(), timeout, options.reasoningEffort()));
-            requireActive(deadline, cancelled);
+            services.requireActive(deadline, cancelled);
             if (reply.hasToolCalls() || !recommendationFormatter.sanitizeAnswer(reply.content()).equals(reply.content())) {
                 throw new BusinessException("AGENT_FINAL_ANSWER_INVALID", "收尾回答不是有效正文");
             }
@@ -523,15 +507,11 @@ public class AgentLoop {
     }
 
 
-    private Duration callTimeout(long deadline, BooleanSupplier cancelled) {
-        requireActive(deadline, cancelled);
-        return Duration.ofMillis(Math.min(deadline - clock.getAsLong(), properties.getModelCallTimeoutSeconds() * 1000));
-    }
 
 
     /** The only source of plan state, for first and resumed requests alike. */
     private PlanProgress progress(List<AgentMessage> transcript) {
-        return PlanProgress.of(transcript, objectMapper, registry);
+        return PlanProgress.of(transcript, services.objectMapper(), services.registry());
     }
 
 
@@ -540,8 +520,8 @@ public class AgentLoop {
      * Each protocol correction since the last accepted plan buys back the call it used.
      */
     private int modelBudget(TurnUsage used) {
-        return (used.planAccepted() ? properties.getMaxPlanningSteps() + 2 + properties.getMaxReplans()
-                : properties.getMaxSteps()) + used.correctionsSincePlan();
+        return (used.planAccepted() ? services.properties().getMaxPlanningSteps() + 2 + services.properties().getMaxReplans()
+                : services.properties().getMaxSteps()) + used.correctionsSincePlan();
     }
 
     private static void closeCalls(AgentModel.Reply reply, List<AgentMessage> transcript, String code, String message) {
@@ -589,14 +569,6 @@ public class AgentLoop {
         model.requireReady();
     }
 
-    private void requireActive(long deadline, BooleanSupplier cancelled) {
-        if (cancelled.getAsBoolean()) {
-            throw new AgentEventSink.ClientGoneException(null);
-        }
-        if (clock.getAsLong() >= deadline) {
-            throw new BusinessException("AGENT_TIMEOUT", "本轮处理超时，请把问题拆小一些再试");
-        }
-    }
 
     private void resolvePending(
             AgentMessage.ToolCall pending,
@@ -608,7 +580,7 @@ public class AgentLoop {
             BooleanSupplier cancelled
     ) {
         if (approved) {
-            execute(pending, registry.find(pending.name()).orElse(null), context, sink, transcript, deadline, cancelled);
+            execute(pending, services.registry().find(pending.name()).orElse(null), context, sink, transcript, deadline, cancelled);
         } else {
             rejectBeforeExecution(pending, sink, transcript, 0, "USER_REJECTED",
                     "用户拒绝了这次操作。除非用户再次明确要求，不要重试。", "用户拒绝执行");
@@ -629,13 +601,13 @@ public class AgentLoop {
             long deadline,
             BooleanSupplier cancelled
     ) {
-        long started = clock.getAsLong();
+        long started = services.clock().getAsLong();
         Prepared prepared = prepare(call, tool);
         if (prepared.error() != null) {
             record(call, sink, transcript, 0, prepared.error(), false, prepared.errorCode(), prepared.errorMessage());
             return null;
         }
-        requireActive(deadline, cancelled);
+        services.requireActive(deadline, cancelled);
         // Everything before tool.begin only checks the call, so any failure here means it never ran.
         DeferrableTool.Begin begin;
         try {
@@ -649,7 +621,7 @@ public class AgentLoop {
             throw ex;
         } catch (RuntimeException ex) {
             ToolFailure failure = ToolFailure.of(ex, call.name());
-            rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
+            rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
                     failure.code(), failure.message(), failure.message());
             return null;
         }
@@ -659,7 +631,7 @@ public class AgentLoop {
                 begin = tool.begin(prepared.arguments(), context.forCollection(call.id(), deadline,
                         progress -> sink.emit("collector_progress", progress)));
             } catch (RuntimeException ex) {
-                recordFailure(call, sink, transcript, clock.getAsLong() - started, ex);
+                recordFailure(call, sink, transcript, services.clock().getAsLong() - started, ex);
                 return null;
             }
         }
@@ -669,16 +641,16 @@ public class AgentLoop {
             return null;
         }
         DeferrableTool.InBrowser inBrowser = (DeferrableTool.InBrowser) begin;
-        long timeoutSeconds = properties.getBrowserTaskTimeoutSeconds();
-        BrowserTaskRegistry.Task task = browserTasks.issue(context, call.id(), call.name(),
-                call.arguments(), clock.getAsLong(), timeoutSeconds * 1000);
+        long timeoutSeconds = services.properties().getBrowserTaskTimeoutSeconds();
+        BrowserTaskRegistry.Task task = services.browserTasks().issue(context, call.id(), call.name(),
+                call.arguments(), services.clock().getAsLong(), timeoutSeconds * 1000);
         Map<String, Object> command = new LinkedHashMap<>(inBrowser.command());
         if (context.run() != null) command.put("conversationId", Long.toString(context.run().conversationId()));
         if (ExtensionCollectTicketService.supports(inBrowser.executor(), inBrowser.action())) {
-            command.put("collectTicket", collectTickets.issue(
+            command.put("collectTicket", services.collectTickets().issue(
                     task.taskId(), inBrowser.action(), Instant.ofEpochMilli(task.expiresAt())));
         }
-        boolean fullAccess = context.run() != null && conversations != null && conversations.fullAccess(context.run());
+        boolean fullAccess = context.run() != null && services.conversations() != null && services.conversations().fullAccess(context.run());
         return new BrowserTaskEvent(call.id(), call.name(), task.taskId(), inBrowser.executor(), inBrowser.action(),
                 command, task.expiresAt(), timeoutSeconds, FullAccessPolicy.autoStart(fullAccess, call.name()));
     }
@@ -692,19 +664,19 @@ public class AgentLoop {
             List<AgentMessage> transcript,
             long started
     ) {
-        boolean hasConversation = context.run() != null && conversations != null;
+        boolean hasConversation = context.run() != null && services.conversations() != null;
         boolean persistSearchFilters = JobSearchWorkflow.TOOL.equals(call.name()) && hasConversation;
         JobSearchContext base = (hasConversation && JobSearchWorkflow.governs(call.name()))
-                ? searchContext(context) : JobSearchContext.empty();
+                ? services.searchContext(context) : JobSearchContext.empty();
         if (JobSearchWorkflow.TOOL.equals(call.name())) {
             String refusalCode = null;
             String refusalMessage = null;
-            if (!JobSearchWorkflow.hasPrerequisites(transcript, objectMapper, base)) {
+            if (!JobSearchWorkflow.hasPrerequisites(transcript, services.objectMapper(), base)) {
                 refusalCode = "JOB_SEARCH_PREREQUISITES";
                 refusalMessage = "开始 BOSS 采集前必须先 get_resume 读取简历正文，再 get_job_search_preferences 读取求职条件";
             } else {
                 var conflict = SearchConditionPolicy.conflict(base.patch(prepared.arguments()),
-                        profile.currentlyStudent(context.user().getId()));
+                        services.profile().currentlyStudent(context.user().getId()));
                 if (conflict.isPresent()) {
                     refusalCode = SearchConditionPolicy.CONFLICT;
                     refusalMessage = conflict.get();
@@ -714,7 +686,7 @@ public class AgentLoop {
                 }
             }
             if (refusalCode != null) {
-                rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
+                rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
                         refusalCode, refusalMessage, refusalMessage);
                 return DeferredPrecheck.refusedResult();
             }
@@ -726,31 +698,31 @@ public class AgentLoop {
         // Keep #101 pre-budget behavior: existing FULL and invalid browser targets
         // finish or fail before verification attempt/page budget is charged.
         DeferrableTool.Begin earlyResult = tool.beforeBudget(prepared.arguments());
-        if (earlyResult == null && JobSearchWorkflow.VERIFY_TOOL.equals(call.name()) && verifyPriority != null) {
-            var progress = JobSearchWorkflow.inspect(transcript, objectMapper, call.id(), base);
-            String conflict = verifyPriority.refusal(prepared.arguments().path("jobId").asLong(),
+        if (earlyResult == null && JobSearchWorkflow.VERIFY_TOOL.equals(call.name()) && services.verifyPriority() != null) {
+            var progress = JobSearchWorkflow.inspect(transcript, services.objectMapper(), call.id(), base);
+            String conflict = services.verifyPriority().refusal(prepared.arguments().path("jobId").asLong(),
                     context.user().getId(), base,
-                    JobSearchWorkflow.verifyCandidates(transcript, objectMapper),
-                    id -> JobSearchWorkflow.refuse(progress, call.name(), objectMapper.createObjectNode().put("jobId", id)));
+                    JobSearchWorkflow.verifyCandidates(transcript, services.objectMapper()),
+                    id -> JobSearchWorkflow.refuse(progress, call.name(), services.objectMapper().createObjectNode().put("jobId", id)));
             if (conflict != null) {
-                rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
+                rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
                         VerifyPriority.CONFLICT, conflict, conflict);
                 return DeferredPrecheck.refusedResult();
             }
         }
         if (earlyResult == null && JobSearchWorkflow.governs(call.name())) {
             String refused = JobSearchWorkflow.refuse(
-                    JobSearchWorkflow.inspect(transcript, objectMapper, call.id(), base),
+                    JobSearchWorkflow.inspect(transcript, services.objectMapper(), call.id(), base),
                     call.name(), prepared.arguments());
             if (refused != null) {
-                rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
+                rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
                         JobSearchWorkflow.BUDGET_ERROR, refused, refused);
                 return DeferredPrecheck.refusedResult();
             }
         }
         if (earlyResult == null && persistSearchFilters) {
             JsonNode rawArguments = readArguments(call.arguments());
-            conversations.updateSearchContext(context.run(), old -> old.patch(rawArguments));
+            services.conversations().updateSearchContext(context.run(), old -> old.patch(rawArguments));
         }
         return new DeferredPrecheck(false, prepared, earlyResult);
     }
@@ -775,13 +747,13 @@ public class AgentLoop {
             long deadline,
             BooleanSupplier cancelled
     ) {
-        AgentTool tool = registry.find(pending.name()).orElse(null);
+        AgentTool tool = services.registry().find(pending.name()).orElse(null);
         if (!(tool instanceof DeferrableTool deferrable)) {
             throw new BusinessException("AGENT_APPROVAL_MISMATCH", "browser result does not match a browser task");
         }
-        long timeoutSeconds = properties.getBrowserTaskTimeoutSeconds();
-        BrowserTaskRegistry.Claim claim = browserTasks.claim(context, report.taskId(), pending.id(),
-                pending.arguments(), clock.getAsLong());
+        long timeoutSeconds = services.properties().getBrowserTaskTimeoutSeconds();
+        BrowserTaskRegistry.Claim claim = services.browserTasks().claim(context, report.taskId(), pending.id(),
+                pending.arguments(), services.clock().getAsLong());
         String closed = switch (claim.state()) {
             case UNKNOWN -> BrowserTaskOutcomes.unknown(pending.name());
             case EXPIRED -> BrowserTaskOutcomes.expired(pending.name(), timeoutSeconds);
@@ -792,20 +764,20 @@ public class AgentLoop {
             };
         };
         if (closed != null) {
-            JsonNode error = TurnTranscript.readEnvelope(objectMapper, closed).path("error");
+            JsonNode error = TurnTranscript.readEnvelope(services.objectMapper(), closed).path("error");
             record(pending, sink, transcript, 0, closed, false, error.path("code").asText(), error.path("message").asText());
             return false;
         }
-        long started = clock.getAsLong();
+        long started = services.clock().getAsLong();
         // The arguments the server recorded when it issued the task; the transcript is client-held.
         Prepared prepared = prepare(AgentMessage.ToolCall.of(pending.id(), pending.name(), claim.task().arguments()), tool);
         if (prepared.error() != null) {
             record(pending, sink, transcript, 0, prepared.error(), false, prepared.errorCode(), prepared.errorMessage());
             return false;
         }
-        requireActive(deadline, cancelled);
-        if (JobSearchWorkflow.TOOL.equals(pending.name()) && context.run() != null && conversations != null) {
-            prepared = new Prepared(searchContext(context).effective(
+        services.requireActive(deadline, cancelled);
+        if (JobSearchWorkflow.TOOL.equals(pending.name()) && context.run() != null && services.conversations() != null) {
+            prepared = new Prepared(services.searchContext(context).effective(
                     (com.fasterxml.jackson.databind.node.ObjectNode) prepared.arguments()), null, null, null);
         }
         sink.emit("step_started", new StepStartedEvent(pending.id(), pending.name(), pending.arguments()));
@@ -814,7 +786,7 @@ public class AgentLoop {
                     context.forCollection(pending.id(), deadline, progress -> sink.emit("collector_progress", progress))),
                     context, sink, transcript, started);
         } catch (RuntimeException ex) {
-            recordFailure(pending, sink, transcript, clock.getAsLong() - started, ex);
+            recordFailure(pending, sink, transcript, services.clock().getAsLong() - started, ex);
         }
         return true;
     }
@@ -822,7 +794,7 @@ public class AgentLoop {
     /** Serialized once: the tree goes into the envelope, its text feeds the size check and the preview. */
     private void recordResult(AgentTool tool, AgentMessage.ToolCall call, Object result, AgentToolContext context,
             AgentEventSink sink, List<AgentMessage> transcript, long started) {
-        JsonNode data = ToolEnvelope.toTree(objectMapper, result);
+        JsonNode data = ToolEnvelope.toTree(services.objectMapper(), result);
         if (result instanceof SubmitRecommendationsTool.Result submission) {
             List<String> refusals = new ArrayList<>();
             for (JsonNode item : data.path("rejected")) {
@@ -830,23 +802,23 @@ public class AgentLoop {
                 String reason = item.path("reason").asText();
                 refusals.add(reason);
                 ((com.fasterxml.jackson.databind.node.ObjectNode) item).set("refusal",
-                        TurnTranscript.readEnvelope(objectMapper, rejectBeforeExecution(call.name(), ResumeEvidenceValidator.CODE, reason)));
+                        TurnTranscript.readEnvelope(services.objectMapper(), rejectBeforeExecution(call.name(), ResumeEvidenceValidator.CODE, reason)));
             }
             if (!refusals.isEmpty() && submission.recommendations().isEmpty()
                     && refusals.size() == submission.rejected().size()) {
                 String message = String.join("\n", refusals);
-                rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
+                rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
                         ResumeEvidenceValidator.CODE, message, message);
                 return;
             }
         }
         String dataJson = data.toString();
-        String content = ToolEnvelope.ok(call.name(), data, dataJson, tool.resultMaxChars(properties.getToolResultMaxChars()));
-        record(call, sink, transcript, clock.getAsLong() - started, content, true, null, dataJson, tool.stepFacts(result));
-        if (JobSearchWorkflow.TOOL.equals(call.name()) && context.run() != null && conversations != null
-                && JobSearchStopPolicy.haltReason(TurnTranscript.readEnvelope(objectMapper, content)) == null) {
+        String content = ToolEnvelope.ok(call.name(), data, dataJson, tool.resultMaxChars(services.properties().getToolResultMaxChars()));
+        record(call, sink, transcript, services.clock().getAsLong() - started, content, true, null, dataJson, tool.stepFacts(result));
+        if (JobSearchWorkflow.TOOL.equals(call.name()) && context.run() != null && services.conversations() != null
+                && JobSearchStopPolicy.haltReason(TurnTranscript.readEnvelope(services.objectMapper(), content)) == null) {
             JsonNode arguments = readArguments(call.arguments());
-            conversations.updateSearchContext(context.run(), old -> old.collected(old.patch(arguments).asSearch()));
+            services.conversations().updateSearchContext(context.run(), old -> old.collected(old.patch(arguments).asSearch()));
         }
     }
 
@@ -861,10 +833,10 @@ public class AgentLoop {
             AgentEventSink sink,
             List<AgentMessage> transcript
     ) {
-        long started = clock.getAsLong();
+        long started = services.clock().getAsLong();
         Prepared prepared = prepare(call, tool);
         if (prepared.error() != null) {
-            record(call, sink, transcript, clock.getAsLong() - started, prepared.error(), false, prepared.errorCode(), prepared.errorMessage());
+            record(call, sink, transcript, services.clock().getAsLong() - started, prepared.error(), false, prepared.errorCode(), prepared.errorMessage());
             return null;
         }
         try {
@@ -873,7 +845,7 @@ public class AgentLoop {
         } catch (RuntimeException ex) {
             // The preview only checks the call; the tool has not run.
             ToolFailure failure = ToolFailure.of(ex, call.name());
-            rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
+            rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
                     failure.code(), failure.message(), failure.message());
             return null;
         }
@@ -888,9 +860,9 @@ public class AgentLoop {
             long deadline,
             BooleanSupplier cancelled
     ) {
-        long started = clock.getAsLong();
+        long started = services.clock().getAsLong();
         if (tool == null) {
-            String message = "未知工具 " + call.name() + "，可用工具：" + registry.names();
+            String message = "未知工具 " + call.name() + "，可用工具：" + services.registry().names();
             rejectBeforeExecution(call, sink, transcript, 0, "UNKNOWN_TOOL", message, message);
             return;
         }
@@ -909,7 +881,7 @@ public class AgentLoop {
             }
         }
         // Cancellation or expiry can occur while arguments are being prepared, including on the approval path.
-        requireActive(deadline, cancelled);
+        services.requireActive(deadline, cancelled);
         // Only now is the tool certain to run: approval, budget, cancellation and deadline have all been checked.
         // Every step_started is followed by this call's step event, from the success or the failure branch below.
         sink.emit("step_started", new StepStartedEvent(call.id(), call.name(), call.arguments()));
@@ -918,27 +890,27 @@ public class AgentLoop {
             recordSearchContextSideEffects(call.name(), result, context);
             recordResult(tool, call, result, context, sink, transcript, started);
         } catch (RuntimeException ex) {
-            recordFailure(call, sink, transcript, clock.getAsLong() - started, ex);
+            recordFailure(call, sink, transcript, services.clock().getAsLong() - started, ex);
         }
     }
 
     private void recordSearchContextSideEffects(String toolName, Object result, AgentToolContext context) {
-        if (context.run() == null || conversations == null) {
+        if (context.run() == null || services.conversations() == null) {
             return;
         }
         if (GetResumeTool.TOOL.equals(toolName)) {
-            JsonNode data = ToolEnvelope.toTree(objectMapper, result);
+            JsonNode data = ToolEnvelope.toTree(services.objectMapper(), result);
             if (data.path("resumeId").isIntegralNumber() && data.hasNonNull("text")) {
                 long selected = data.path("resumeId").asLong();
-                conversations.updateSearchContext(context.run(), old -> old.selectedResume(selected));
+                services.conversations().updateSearchContext(context.run(), old -> old.selectedResume(selected));
             }
         } else if (GetJobSearchPreferencesTool.TOOL.equals(toolName)) {
-            conversations.updateSearchContext(context.run(), JobSearchContext::preferencesRead);
+            services.conversations().updateSearchContext(context.run(), JobSearchContext::preferencesRead);
         }
     }
 
     private Long selectedResume(List<AgentMessage> transcript, AgentToolContext context) {
-        Long selected = searchContext(context).resumeId();
+        Long selected = services.searchContext(context).resumeId();
         if (selected != null) {
             return selected;
         }
@@ -949,7 +921,7 @@ public class AgentLoop {
             }
             JsonNode result = transcript instanceof TurnUsage.Source source ? source.parsedEnvelope(message) : null;
             if (result == null) {
-                result = TurnTranscript.readEnvelope(objectMapper, message.content());
+                result = TurnTranscript.readEnvelope(services.objectMapper(), message.content());
                 if (transcript instanceof TurnUsage.Source source) {
                     source.cacheEnvelope(message, result);
                 }
@@ -964,7 +936,7 @@ public class AgentLoop {
     }
 
     private JsonNode readArguments(String arguments) {
-        try { return objectMapper.readTree(arguments); }
+        try { return services.objectMapper().readTree(arguments); }
         catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalStateException("validated tool arguments changed", ex);
         }
@@ -973,7 +945,7 @@ public class AgentLoop {
     private Prepared prepare(AgentMessage.ToolCall call, AgentTool tool) {
         JsonNode arguments;
         try {
-            arguments = objectMapper.readTree(call.arguments());
+            arguments = services.objectMapper().readTree(call.arguments());
         } catch (Exception ex) {
             String message = "arguments 不是合法 JSON";
             return Prepared.failed(rejectBeforeExecution(call.name(), "INVALID_ARGUMENTS", message), message);
@@ -1019,7 +991,7 @@ public class AgentLoop {
                 errorCode,
                 latencyMs,
                 content.length(),
-                Objects.requireNonNullElse(ToolText.clip(previewSource, properties.getResultPreviewChars()), ""),
+                Objects.requireNonNullElse(ToolText.clip(previewSource, services.properties().getResultPreviewChars()), ""),
                 facts
         ));
     }
