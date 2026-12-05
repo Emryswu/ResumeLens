@@ -14,8 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -111,8 +109,8 @@ class UnexecutedCallBudgetTests {
     /** Second line of defence: a refusal written straight to ToolEnvelope.error would be counted as executed again. */
     @Test
     void everyRefusalInAgentLoopGoesThroughTheSingleExit() throws IOException {
-        String source = Files.readString(Path.of("src/main/java/com/arthur/jdragresume/agent/AgentLoop.java"))
-                .replace("\r\n", "\n");
+        String source = AgentSources.excluding("AgentChatService.java", "BrowserTaskOutcomes.java",
+                "ConversationStore.java", "TranscriptPolicy.java");
         assertEquals(1, count(source, "ToolEnvelope.error("), "only executionFailure may build a plain error envelope");
         assertEquals(1, count(source, "ToolEnvelope.notExecuted("), "only rejectBeforeExecution may build a refusal");
         assertTrue(body(source, "executionFailure").contains("ToolEnvelope.error("));
@@ -126,11 +124,11 @@ class UnexecutedCallBudgetTests {
             callSites++;
         }
         assertTrue(callSites > 0);
-        String outsideFailureRecord = source.substring(0, source.indexOf("private record ToolFailure("));
+        String outsideFailureRecord = source.replaceFirst("(?s)record ToolFailure\\(.*?\\n    }", "");
         assertFalse(outsideFailureRecord.contains("new ToolFailure("),
                 "a hand-made ToolFailure would let a refusal through executionFailure");
         // A check placed in the same try as tool.begin would turn its refusal into an executed failure again.
-        int method = source.indexOf("private BrowserTaskEvent beginDeferred(");
+        int method = source.indexOf("BrowserTaskEvent beginDeferred(");
         String beginDeferred = source.substring(method, source.indexOf("\n    }\n", method));
         int failure = beginDeferred.indexOf("recordFailure(");
         assertEquals(failure, beginDeferred.lastIndexOf("recordFailure("), "beginDeferred records one executed failure");

@@ -83,8 +83,7 @@ class PreExecutionRefusalTests {
 
     @Test
     void everyStaticRefusalCodeInAgentLoopIsRegistered() throws IOException {
-        String source = Files.readString(Path.of("src/main/java/com/arthur/jdragresume/agent/AgentLoop.java"))
-                .replace("\r\n", "\n");
+        String source = AgentSources.excluding();
         Matcher calls = Pattern.compile("\\b(?:rejectBeforeExecution|closeCalls|closeOutstanding)\\(").matcher(source);
         Pattern literal = Pattern.compile("\"([A-Z][A-Z0-9]*_[A-Z0-9_]+)\"");
         int checked = 0;

@@ -144,19 +144,16 @@ class FullAccessTests {
     @Test
     void theAllowListIsReadInOnePlace() throws IOException {
         Path main = Path.of("src", "main", "java");
-        List<String> readers = new ArrayList<>();
+        int autoStartCalls = 0;
         try (Stream<Path> files = Files.walk(main)) {
             for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
                 if (file.getFileName().toString().equals("FullAccessPolicy.java")) continue;
                 String source = Files.readString(file);
-                if (source.contains("SKIPS_USER_START") || source.contains("FullAccessPolicy.autoStart")) {
-                    readers.add(file.getFileName().toString());
-                }
+                assertFalse(source.contains("SKIPS_USER_START"), file.toString());
+                autoStartCalls += source.split("FullAccessPolicy\\.autoStart", -1).length - 1;
             }
         }
-        assertEquals(List.of("AgentLoop.java"), readers, "decide what 完全访问 skips only through FullAccessPolicy");
-        String loop = Files.readString(main.resolve(Path.of("com", "arthur", "jdragresume", "agent", "AgentLoop.java")));
-        assertEquals(1, loop.split("FullAccessPolicy\\.autoStart", -1).length - 1);
+        assertEquals(1, autoStartCalls, "browser tasks must have one policy decision point");
     }
 
     private Map<String, AgentTool> productionTools() throws Exception {
