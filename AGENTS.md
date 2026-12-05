@@ -47,6 +47,11 @@ CI（`ci.yml`）对每个指向 main 的 PR 跑以下全部检查。
 - 测试：`node --test .github/scripts/portfolio-evidence.test.mjs`
 - 静态页在 `docs/index.html`。合并到 main 后，`.github/workflows/pages.yml` 把 `docs/` 发布到 GitHub Pages。页面上的实验数字必须与已提交报告和 `application.properties` 的默认值一致，这个测试负责对照。
 
+**检索实验 Python 打分**（在仓库根目录下）
+
+- 单元测试：`python -m unittest discover -s experiments/scoring -p "test_*.py" -v`
+- Java 基准零误差对分：`python experiments/scoring/compare_java_scores.py --abs-tol 0`
+
 ## 提交与 PR
 
 - commit 和 PR 只署作者本人。不加 `Co-Authored-By`、会话链接（`claude.ai/code/session…`）、`Generated with ...` 之类的署名行。CI 的「提交信息署名检查」会拦下带这些字样的提交。
