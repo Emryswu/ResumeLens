@@ -507,7 +507,7 @@ class JobSearchWorkflowTests {
     @Test
     void promptAndCollectionDescriptionShareStopRules() {
         String guidance = JobSearchStopPolicy.guidance();
-        String prompt = AgentLoop.SYSTEM_PROMPT + "\n" + guidance;
+        String prompt = AgentTurnPromptBuilder.SYSTEM_PROMPT + "\n" + guidance;
         String tool = new com.arthur.jdragresume.agent.tool.CollectBossJobsTool(null, null, null).description();
         assertTrue(tool.contains(guidance));
         for (String conflict : List.of("提议重新采集", "提议换关键词", "询问是否重新采集", "不自动反复采集")) {
