@@ -83,6 +83,7 @@ class PasswordUtf8LengthValidationTests {
 
         AuthService authService = new AuthService(userRepository, passwordEncoder, jwtService, jwtProperties, refreshTokenService);
         CurrentUserService currentUserService = mock(CurrentUserService.class);
+        when(currentUserService.getCurrentUserId()).thenReturn(existingUser.getId());
         when(currentUserService.getCurrentUser()).thenReturn(existingUser);
         AppUserService appUserService = new AppUserService(userRepository, passwordEncoder, currentUserService,
                 refreshTokenService, new SlidingWindowRateLimiter(() -> 1000L));

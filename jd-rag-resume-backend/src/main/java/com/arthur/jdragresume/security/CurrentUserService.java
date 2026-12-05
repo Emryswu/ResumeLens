@@ -17,14 +17,18 @@ public class CurrentUserService {
         this.appUserRepository = appUserRepository;
     }
 
-    public AppUser getCurrentUser() {
+    public Long getCurrentUserId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken
                 || !(authentication.getPrincipal() instanceof JwtUserPrincipal principal)) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "current user is not authenticated");
         }
-        return appUserRepository.findById(principal.userId())
+        return principal.userId();
+    }
+
+    public AppUser getCurrentUser() {
+        return appUserRepository.findById(getCurrentUserId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED, "current user no longer exists"));
     }
 }

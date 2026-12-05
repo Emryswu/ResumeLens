@@ -94,8 +94,13 @@ class AppUserServiceTests {
         };
         CurrentUserService currentUser = new CurrentUserService(repository) {
             @Override
+            public Long getCurrentUserId() {
+                return user.getId();
+            }
+
+            @Override
             public AppUser getCurrentUser() {
-                return user;
+                throw new AssertionError("updateMe must not load AppUser before acquiring findByIdForUpdate");
             }
         };
         JwtProperties properties = new JwtProperties();
@@ -205,16 +210,13 @@ class AppUserServiceTests {
 
         CurrentUserService staleCurrentUser = new CurrentUserService(lockingRepo) {
             @Override
+            public Long getCurrentUserId() {
+                return 7L;
+            }
+
+            @Override
             public AppUser getCurrentUser() {
-                // Return an unlocked stale snapshot (version 0, old password) to verify updateMe re-reads under lock.
-                AppUser stale = new AppUser();
-                ReflectionTestUtils.setField(stale, "id", 7L);
-                stale.setUsername("arthur");
-                stale.setEmail("old@example.com");
-                stale.setDisplayName("Arthur");
-                stale.setPasswordHash("encoded-old-password");
-                stale.setPasswordVersion(0);
-                return stale;
+                throw new AssertionError("updateMe must read userId from principal without preloading AppUser");
             }
         };
 
