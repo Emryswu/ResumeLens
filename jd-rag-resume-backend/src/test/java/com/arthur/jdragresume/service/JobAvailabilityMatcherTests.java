@@ -26,6 +26,52 @@ class JobAvailabilityMatcherTests {
         assertEquals("PREFERRED", compared.district().status());
     }
 
+    /** Real BOSS phrasings put a verb (到岗/实习/出勤/工作) between the modifier and the number. */
+    @Test void attendanceRecognisesRealJdPhrasingsInsteadOfTreatingThemAsSilence() {
+        String[] phrasings = {
+                "每周至少到岗4天", "每周至少实习4天", "一周出勤4天", "每周工作4天", "每周需到岗4天",
+                "每周到岗：4天", "每周到岗:4天", "到岗4天/周", "4天／周", "每周到岗4-5天",
+                "实习至少3个月，每周至少到岗4天", "实习至少3个月,每周至少到岗4天",
+                "周需四天", "周至少四天", "周可四天", "周要求四天", "每周四天", "每周保证不少于四天到岗",
+                "每周到岗四至五天", "四天/周"};
+        for (String jd : phrasings) {
+            var tooFew = JobAvailabilityMatcher.compare(profile(6, 3, false), "FULL", jd, "", "深圳市龙岗区");
+            assertEquals("BLOCKED", tooFew.attendance().status(), jd);
+            assertTrue(tooFew.hardBlock(), jd);
+            var enough = JobAvailabilityMatcher.compare(profile(6, 5, false), "FULL", jd, "", "深圳市龙岗区");
+            assertEquals("MEETS", enough.attendance().status(), jd);
+        }
+    }
+
+    @Test void attendanceDoesNotReadADayCountOutOfLargerNumbersOrWeekdayNames() {
+        for (String jd : new String[] {"项目周期14天/周报", "周一至周五双休", "每周五下午茶", "周六日双休", "每周六日休息"}) {
+            var compared = JobAvailabilityMatcher.compare(profile(6, 3, false), "FULL", jd, "", "深圳市龙岗区");
+            assertNotEquals("BLOCKED", compared.attendance().status(), jd);
+        }
+    }
+
+    /** Every combination of the parts real JDs mix must be read as a floor, never as silence. */
+    @Test void everyWeekPrefixModifierVerbAndNumeralCombinationIsReadAsAFloor() {
+        for (String week : new String[] {"每周", "一周", "周"}) {
+            for (String modifier : new String[] {"", "至少", "需", "须", "要求", "可", "不少于"}) {
+                for (String verb : new String[] {"", "到岗", "实习", "出勤", "工作"}) {
+                    for (String four : new String[] {"4", "四", " 4 "}) {
+                        String jd = week + modifier + verb + four + "天";
+                        var compared = JobAvailabilityMatcher.compare(profile(6, 3, false), "FULL", jd, "", "深圳市龙岗区");
+                        assertEquals("BLOCKED", compared.attendance().status(), jd);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test void anUnparsedWeeklyDayCountStaysUnknownRatherThanSilentlyPassing() {
+        var compared = JobAvailabilityMatcher.compare(profile(6, 3, false), "FULL",
+                "每周出勤要达到四天", "", "深圳市龙岗区");
+        assertEquals("UNKNOWN", compared.attendance().status());
+        assertFalse(compared.jdConditionsMet());
+    }
+
     @Test void neverTreatsUnknownStartDateOrPreferenceAsHardFailure() {
         var compared = JobAvailabilityMatcher.compare(profile(6, 5, false), "FULL",
                 "至少实习3个月；每周5天", "", "深圳市南山区");

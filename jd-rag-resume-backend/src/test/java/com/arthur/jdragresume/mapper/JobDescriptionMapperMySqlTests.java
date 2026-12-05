@@ -271,13 +271,15 @@ class JobDescriptionMapperMySqlTests {
     void latestCollectionPersistsEmptyResultsAndUpdatesOnlyItsOwnersRow() {
         var users = org.mockito.Mockito.mock(com.arthur.jdragresume.security.CurrentUserService.class);
         org.mockito.Mockito.when(users.getCurrentUser()).thenReturn(owner);
-        var history = new com.arthur.jdragresume.collect.JobCollectionHistory(jdbcTemplate, users);
+        var history = new com.arthur.jdragresume.collect.JobCollectionHistory(jdbcTemplate, users,
+                com.arthur.jdragresume.common.AppTime.systemClock());
         assertTrue(history.latest().isEmpty());
         var empty = new com.arthur.jdragresume.collect.CollectionResult(
                 com.arthur.jdragresume.collect.CollectionResult.Outcome.COMPLETED, "NO_MORE_RESULTS", "没有更多结果", 1,
                 List.of(), 0, null);
         history.record(new com.arthur.jdragresume.collect.CollectRequest("", "深圳", 2, "在校生"), empty);
-        var restarted = new com.arthur.jdragresume.collect.JobCollectionHistory(jdbcTemplate, users);
+        var restarted = new com.arthur.jdragresume.collect.JobCollectionHistory(jdbcTemplate, users,
+                com.arthur.jdragresume.common.AppTime.systemClock());
         assertEquals("在校生", restarted.latest().orElseThrow().experience());
         history.record(new com.arthur.jdragresume.collect.CollectRequest("Python", "广州", 1, "应届生"), empty);
         assertEquals("Python", restarted.latest().orElseThrow().keyword());
@@ -303,7 +305,7 @@ class JobDescriptionMapperMySqlTests {
         when(users.getCurrentUser()).thenReturn(owner);
         var service = new JobDescriptionService(jobs, users, appUserRepository,
                 mock(SemanticEmbeddingService.class), null, 200, java.time.Clock.systemDefaultZone());
-        var history = new JobCollectionHistory(jdbcTemplate, users);
+        var history = new JobCollectionHistory(jdbcTemplate, users, com.arthur.jdragresume.common.AppTime.systemClock());
         var collector = mock(JobCollector.class);
         when(collector.platform()).thenReturn("BOSS");
         var listings = List.of(

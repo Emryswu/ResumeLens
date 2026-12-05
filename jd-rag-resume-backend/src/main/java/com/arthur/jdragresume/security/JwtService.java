@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.security;
 
+import com.arthur.jdragresume.common.AppTime;
 import com.arthur.jdragresume.entity.AppUser;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,7 +30,7 @@ public class JwtService {
 
     /** Convenience for unit tests; Spring always selects the Clock-injected constructor below. */
     public JwtService(JwtProperties jwtProperties, ObjectMapper objectMapper) {
-        this(jwtProperties, objectMapper, Clock.systemDefaultZone());
+        this(jwtProperties, objectMapper, AppTime.systemClock());
     }
 
     @Autowired

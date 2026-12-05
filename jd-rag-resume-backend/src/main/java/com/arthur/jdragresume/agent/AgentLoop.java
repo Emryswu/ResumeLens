@@ -286,8 +286,8 @@ public class AgentLoop {
                 AgentTurnPromptBuilder.StepContext stepContext = promptBuilder.buildStepContext(
                         system, transcript, currentSearch, planned, repairingRecommendations);
 
-                AgentModel.Reply reply = model.next(stepContext.instruction(), List.copyOf(transcript),
-                        stepContext.tools(), callTimeout, options.reasoningEffort());
+                AgentModel.Reply reply = ToolCallIds.uniqueAgainst(transcript, model.next(stepContext.instruction(),
+                        List.copyOf(transcript), stepContext.tools(), callTimeout, options.reasoningEffort()));
                 steps++;
                 requireActive(deadline, cancelled);
                 if (!reply.hasToolCalls()) {
@@ -551,8 +551,8 @@ public class AgentLoop {
             Duration timeout = callTimeout(deadline, cancelled);
             steps++;
             String closingInstruction = promptBuilder.buildClosingInstruction(system, transcript, searchContext(context));
-            AgentModel.Reply reply = model.next(closingInstruction, List.copyOf(transcript), List.of(), timeout,
-                    options.reasoningEffort());
+            AgentModel.Reply reply = ToolCallIds.uniqueAgainst(transcript, model.next(closingInstruction,
+                    List.copyOf(transcript), List.of(), timeout, options.reasoningEffort()));
             requireActive(deadline, cancelled);
             if (reply.hasToolCalls() || !recommendationFormatter.sanitizeAnswer(reply.content()).equals(reply.content())) {
                 throw new BusinessException("AGENT_FINAL_ANSWER_INVALID", "收尾回答不是有效正文");
