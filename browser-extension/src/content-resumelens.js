@@ -4,19 +4,32 @@
   globalThis.__resumeLensBridgeContentInstalled = true;
 
   const CHANNEL = "resumelens-browser-extension-v1";
+  const MAX_PENDING_HANDSHAKES = 4;
   let bridgeNonce = "";
   let bridgePort = null;
   let handshakeConfirmed = false;
+  const pendingHandshakes = new Map();
   const pendingCalls = new Map();
 
-  function onBridgePortMessage(event) {
+  function onBridgePortMessage(nonce, port, event) {
     const data = event.data;
     if (!data || data.channel !== CHANNEL) return;
-    if (data.direction === "handshake-ack" && data.nonce === bridgeNonce) {
+    if (data.direction === "handshake-ack" && data.nonce === nonce) {
+      if (handshakeConfirmed) return;
       handshakeConfirmed = true;
+      bridgeNonce = nonce;
+      bridgePort = port;
       window.removeEventListener("message", onBridgeReady);
+      for (const [otherNonce, otherPort] of pendingHandshakes.entries()) {
+        if (otherNonce !== nonce) {
+          otherPort.onmessage = null;
+          otherPort.close?.();
+        }
+      }
+      pendingHandshakes.clear();
       return;
     }
+    if (!handshakeConfirmed || port !== bridgePort) return;
     if (data.direction !== "response" || typeof data.requestId !== "string") return;
     const settle = pendingCalls.get(data.requestId);
     if (!settle) return;
@@ -25,18 +38,14 @@
   }
 
   function initiateHandshake() {
-    if (handshakeConfirmed) return;
-    if (bridgePort) {
-      bridgePort.onmessage = null;
-      bridgePort.close?.();
-      bridgePort = null;
-    }
-    bridgeNonce = requestIdentifier();
+    if (handshakeConfirmed || pendingHandshakes.size >= MAX_PENDING_HANDSHAKES) return;
+    const nonce = requestIdentifier();
     const channel = new MessageChannel();
-    bridgePort = channel.port1;
-    bridgePort.onmessage = onBridgePortMessage;
+    const port = channel.port1;
+    pendingHandshakes.set(nonce, port);
+    port.onmessage = (event) => onBridgePortMessage(nonce, port, event);
     window.postMessage(
-      { channel: CHANNEL, direction: "handshake", nonce: bridgeNonce },
+      { channel: CHANNEL, direction: "handshake", nonce },
       window.location.origin,
       [channel.port2],
     );

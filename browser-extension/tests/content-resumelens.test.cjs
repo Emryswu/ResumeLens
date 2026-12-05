@@ -174,3 +174,90 @@ test("advertises collectTicket capability in ping pong responses", (t) => {
   assert.equal(pongMsg.message.event.type, "pong");
   assert.ok(pongMsg.message.event.capabilities.includes("collectTicket"));
 });
+
+test("keeps first pending port alive when bridge-ready arrives before first handshake-ack", async (t) => {
+  const ctx = loadContentScript();
+  t.after(ctx.close);
+
+  const firstHandshake = ctx.postedToPage[0];
+  const firstPort = firstHandshake.ports[0];
+
+  // Page announces bridge-ready, triggering a second handshake before firstPort's ack arrives.
+  ctx.dispatchWindow({ channel: firstHandshake.message.channel, direction: "bridge-ready" });
+  assert.equal(ctx.postedToPage.length, 2);
+  const secondHandshake = ctx.postedToPage[1];
+  const secondPort = secondHandshake.ports[0];
+
+  const firstPortRequests = [];
+  const secondPortRequests = [];
+  firstPort.onmessage = (event) => {
+    firstPortRequests.push(event.data);
+    if (event.data.direction === "request") {
+      firstPort.postMessage({
+        channel: firstHandshake.message.channel,
+        direction: "response",
+        requestId: event.data.requestId,
+        ok: true,
+        result: { matchedVia: "first-port" },
+      });
+    }
+  };
+  secondPort.onmessage = (event) => {
+    secondPortRequests.push(event.data);
+  };
+
+  // Page had already locked onto firstPort and now delivers firstPort's handshake-ack.
+  firstPort.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: firstHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const callResult = await ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "analyze",
+    payload: { jobTitle: "Java" },
+  });
+  assert.deepEqual(structuredClone(callResult.resp), { ok: true, result: { matchedVia: "first-port" } });
+  assert.equal(firstPortRequests.length, 1);
+  assert.equal(firstPortRequests[0].nonce, firstHandshake.message.nonce);
+  assert.equal(secondPortRequests.length, 0);
+});
+
+test("caps pending handshakes while keeping the earliest port reachable", async (t) => {
+  const ctx = loadContentScript();
+  t.after(ctx.close);
+
+  const firstHandshake = ctx.postedToPage[0];
+  for (let i = 0; i < 10; i++) {
+    ctx.dispatchWindow({ channel: firstHandshake.message.channel, direction: "bridge-ready" });
+  }
+  assert.equal(ctx.postedToPage.length, 4);
+
+  const firstPort = firstHandshake.ports[0];
+  firstPort.onmessage = (event) => {
+    if (event.data.direction === "request") {
+      firstPort.postMessage({
+        channel: firstHandshake.message.channel,
+        direction: "response",
+        requestId: event.data.requestId,
+        ok: true,
+        result: { ok: true },
+      });
+    }
+  };
+  firstPort.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: firstHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const callResult = await ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "prepare",
+    payload: {},
+  });
+  assert.deepEqual(structuredClone(callResult.resp), { ok: true, result: { ok: true } });
+});

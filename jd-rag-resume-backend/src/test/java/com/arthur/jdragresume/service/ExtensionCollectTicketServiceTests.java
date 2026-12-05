@@ -2,7 +2,14 @@ package com.arthur.jdragresume.service;
 
 import com.arthur.jdragresume.agent.MutableClock;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -12,6 +19,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 class ExtensionCollectTicketServiceTests {
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-05T10:00:00Z"));
@@ -92,5 +100,51 @@ class ExtensionCollectTicketServiceTests {
             }
             assertEquals(1, winners);
         }
+    }
+
+    @Test
+    void cleanupExpiredRemovesOnlyPastDeadlineEntries() {
+        String expired = service.issue("bt_old", "collectBossJobs", clock.instant().plusSeconds(30));
+        String active = service.issue("bt_fresh", "verifyBossJob", clock.instant().plusSeconds(120));
+
+        clock.advance(Duration.ofSeconds(31));
+        assertEquals(1, service.cleanupExpired());
+        assertFalse(service.consume("bt_old", "collectBossJobs", expired));
+        assertTrue(service.consume("bt_fresh", "verifyBossJob", active));
+    }
+
+    @Test
+    void springAutowiringUsesJdbcWhenDatabaseBeansExistAndFallsBackToMemoryInSlices() {
+        new ApplicationContextRunner()
+                .withBean(Clock.class, () -> clock)
+                .withBean(ExtensionCollectTicketService.class)
+                .run(context -> {
+                    ExtensionCollectTicketService sliceBean = context.getBean(ExtensionCollectTicketService.class);
+                    assertFalse(sliceBean.isJdbcBacked());
+                    String ticket = sliceBean.issue("bt_slice", "collectBossJobs", clock.instant().plusSeconds(60));
+                    assertTrue(sliceBean.consume("bt_slice", "collectBossJobs", ticket));
+                });
+
+        PlatformTransactionManager noopTx = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) { }
+
+            @Override
+            public void rollback(TransactionStatus status) { }
+        };
+        new ApplicationContextRunner()
+                .withBean(Clock.class, () -> clock)
+                .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
+                .withBean(PlatformTransactionManager.class, () -> noopTx)
+                .withBean(ExtensionCollectTicketService.class)
+                .run(context -> {
+                    ExtensionCollectTicketService fullBean = context.getBean(ExtensionCollectTicketService.class);
+                    assertTrue(fullBean.isJdbcBacked());
+                });
     }
 }
