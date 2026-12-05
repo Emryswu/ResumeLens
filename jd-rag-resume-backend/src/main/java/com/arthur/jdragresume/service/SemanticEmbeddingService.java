@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.service;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.entity.JobDescription;
 import com.arthur.jdragresume.entity.Resume;
 import com.arthur.jdragresume.exception.BusinessException;
@@ -12,11 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -35,7 +32,7 @@ public class SemanticEmbeddingService {
     public SemanticEmbeddingService(EmbeddingModel embeddingModel, RagProperties properties) {
         this.embeddingModel = embeddingModel;
         this.properties = properties;
-        this.modelKey = sha256(String.join("\n",
+        this.modelKey = Sha256.hex(String.join("\n",
                 properties.getEmbeddingModelId(),
                 properties.getEmbeddingModelSha256(),
                 properties.getEmbeddingTokenizerSha256(),
@@ -67,7 +64,7 @@ public class SemanticEmbeddingService {
         for (int index = 0; index < jobs.size(); index++) {
             JobDescription job = jobs.get(index);
             job.setSemanticEmbedding(encode(embeddings.get(index)));
-            job.setSemanticEmbeddingFingerprint(sha256(inputs.get(index)));
+            job.setSemanticEmbeddingFingerprint(Sha256.hex(inputs.get(index)));
             job.setSemanticEmbeddingModelKey(modelKey);
         }
     }
@@ -85,7 +82,7 @@ public class SemanticEmbeddingService {
         return cacheMatches(
                 job.getSemanticEmbedding(),
                 job.getSemanticEmbeddingFingerprint(),
-                sha256(jobText(job)),
+                Sha256.hex(jobText(job)),
                 job.getSemanticEmbeddingModelKey()
         );
     }
@@ -211,15 +208,5 @@ public class SemanticEmbeddingService {
             return 0.0;
         }
         return Math.max(-1.0, Math.min(1.0, dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm))));
-    }
-
-    private static String sha256(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 is unavailable", ex);
-        }
     }
 }

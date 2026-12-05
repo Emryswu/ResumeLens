@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.security;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.common.LogSafe;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,10 +14,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -81,7 +78,7 @@ public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
         long windowStart = now - safeWindowMs;
         long expiresAt = now + safeWindowMs;
         String bucketKey = encodeKey(key);
-        String ownerHash = sha256(key.owner());
+        String ownerHash = Sha256.hex(key.owner());
         int isSubject = key.subject() != null ? 1 : 0;
 
         String creationToken = UUID.randomUUID().toString();
@@ -229,16 +226,7 @@ public class JdbcSlidingWindowRateLimiter extends SlidingWindowRateLimiter {
         String scope = key.scope() == null ? "" : key.scope();
         String safeScope = scope.length() <= 40 ? scope : scope.substring(0, 40);
         String raw = scope + "\0" + (key.ip() == null ? "" : key.ip()) + "\0" + (key.subject() == null ? "" : key.subject());
-        return safeScope + ":" + sha256(raw);
-    }
-
-    private static String sha256(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 is unavailable", ex);
-        }
+        return safeScope + ":" + Sha256.hex(raw);
     }
 
     @Configuration

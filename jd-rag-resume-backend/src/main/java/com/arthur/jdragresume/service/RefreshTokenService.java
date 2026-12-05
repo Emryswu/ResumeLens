@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.service;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.entity.AppUser;
 import com.arthur.jdragresume.entity.RefreshToken;
 import com.arthur.jdragresume.exception.BusinessException;
@@ -12,14 +13,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -59,7 +56,7 @@ public class RefreshTokenService {
             throw invalid("refresh token is missing");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        RefreshToken current = refreshTokenRepository.findByTokenHashForUpdate(hash(rawToken))
+        RefreshToken current = refreshTokenRepository.findByTokenHashForUpdate(Sha256.hex(rawToken))
                 .orElseThrow(() -> invalid("refresh token is invalid"));
 
         if (current.getRevokedAt() != null) {
@@ -78,7 +75,7 @@ public class RefreshTokenService {
 
         IssuedRefreshToken replacement = create(current.getUser(), current.getFamilyId());
         current.setRevokedAt(now);
-        current.setReplacedByHash(hash(replacement.value()));
+        current.setReplacedByHash(Sha256.hex(replacement.value()));
         refreshTokenRepository.save(current);
         return new RotatedRefreshToken(current.getUser(), replacement);
     }
@@ -87,7 +84,7 @@ public class RefreshTokenService {
     public void revoke(String rawToken) {
         if (rawToken == null || rawToken.isBlank()) return;
         LocalDateTime now = LocalDateTime.now(clock);
-        refreshTokenRepository.findByTokenHashForUpdate(hash(rawToken)).ifPresent(token -> {
+        refreshTokenRepository.findByTokenHashForUpdate(Sha256.hex(rawToken)).ifPresent(token -> {
             if (token.getRevokedAt() == null) {
                 token.setRevokedAt(now);
                 token.setRevokeReason(LOGOUT);
@@ -131,20 +128,11 @@ public class RefreshTokenService {
 
         RefreshToken token = new RefreshToken();
         token.setUser(user);
-        token.setTokenHash(hash(rawToken));
+        token.setTokenHash(Sha256.hex(rawToken));
         token.setFamilyId(familyId);
         token.setExpiresAt(expiresAt);
         refreshTokenRepository.save(token);
         return new IssuedRefreshToken(rawToken, expiresAt);
-    }
-
-    private static String hash(String rawToken) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(rawToken.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable", exception);
-        }
     }
 
     private static BusinessException invalid(String message) {

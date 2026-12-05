@@ -7,25 +7,9 @@ import { EmptyState, ErrorState, Skeleton } from "../../components/StateBlock";
 import { useEntityDetail } from "../../components/use-entity-detail";
 import { useSessionUser } from "../../components/use-session-user";
 import type { Resume } from "../../lib/api";
+import { resumeFormFrom } from "../../resume-upload";
+import { EMPTY_RESUME_FORM } from "../../workspace/workspace-helpers";
 import { workspaceHref } from "../../workspace-nav";
-
-const EMPTY_FORM = {
-  title: "",
-  candidateName: "",
-  phone: "",
-  email: "",
-  rawText: "",
-};
-
-function toResumeForm(data: Resume) {
-  return {
-    title: data.title || "",
-    candidateName: data.candidateName || "",
-    phone: data.phone || "",
-    email: data.email || "",
-    rawText: data.rawText || "",
-  };
-}
 
 export default function ResumeDetailPage() {
   const { user, logout } = useSessionUser();
@@ -47,15 +31,15 @@ export default function ResumeDetailPage() {
     remove,
     cancelEdit,
     clearMessages,
-  } = useEntityDetail<Resume, typeof EMPTY_FORM>({
+  } = useEntityDetail<Resume, typeof EMPTY_RESUME_FORM>({
     endpoint: "/api/resumes",
     invalidIdMessage: "无效的简历 ID",
     loadErrorMessage: "加载简历失败",
     savedNotice: "简历已更新，下次匹配会重建向量索引",
     confirmDeleteMessage: (id) => `确认删除简历 #${id}？将清理上传文件与向量索引。`,
     listHref: workspaceHref("resumes"),
-    emptyForm: EMPTY_FORM,
-    toForm: toResumeForm,
+    emptyForm: EMPTY_RESUME_FORM,
+    toForm: resumeFormFrom,
   });
 
   return (

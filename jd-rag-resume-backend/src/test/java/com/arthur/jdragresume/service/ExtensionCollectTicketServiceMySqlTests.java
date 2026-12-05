@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.service;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.agent.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +63,7 @@ class ExtensionCollectTicketServiceMySqlTests {
         Map<String, Object> row = rows.getFirst();
         String storedHash = (String) row.get("ticket_hash");
         assertNotEquals(ticket, storedHash);
-        assertEquals(ExtensionCollectTicketService.sha256Hex(ticket), storedHash);
+        assertEquals(Sha256.hex(ticket), storedHash);
         assertEquals("bt_mysql_1", row.get("task_id"));
         assertEquals("collectBossJobs", row.get("action"));
 

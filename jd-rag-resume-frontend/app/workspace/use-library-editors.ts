@@ -16,6 +16,7 @@ import type { JobSource } from "../workbench";
 import type { HashView } from "../workspace-nav";
 import {
   EMPTY_JOB_FORM,
+  jobFormFrom,
   EMPTY_RESUME_FORM,
   type JobFormState,
   type ResumeFormState,
@@ -132,14 +133,7 @@ export function useLibraryEditors({
     setShowJobEditor(true);
     requestAnimationFrame(() => document.getElementById("job-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     setEditingJobId(item.id);
-    setJobForm({
-      title: item.title || "",
-      companyName: item.companyName || "",
-      location: item.location || "",
-      employmentType: item.employmentType || "全职",
-      description: item.description || "",
-      requirements: item.requirements || "",
-    });
+    setJobForm(jobFormFrom(item));
     chooseJob(item.id);
     setNotice(`正在编辑职位 #${item.id}`);
   }
