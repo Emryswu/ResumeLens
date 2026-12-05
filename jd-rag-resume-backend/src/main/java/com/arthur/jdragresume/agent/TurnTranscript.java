@@ -2,22 +2,27 @@ package com.arthur.jdragresume.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Stamps each tool result with the turn's remaining steps, counted incrementally from the transcript. */
 final class TurnTranscript extends ArrayList<AgentMessage> implements TurnUsage.Source {
     /** Calls of the batch being run that the loop has not come to yet; never meaningful across requests. */
-    private final java.util.Set<String> unreached = new java.util.HashSet<>();
+    private final Set<String> unreached = new HashSet<>();
     private final AgentEventSink sink;
     private final AtomicReference<String> summary;
     private final TurnUsage.Tracker usageTracker;
     private final ObjectMapper objectMapper;
     private final AgentProperties properties;
-    private final java.util.Map<AgentMessage, JsonNode> parsedEnvelopes = new java.util.IdentityHashMap<>();
+    private final Map<AgentMessage, JsonNode> parsedEnvelopes = new IdentityHashMap<>();
 
     TurnTranscript(List<AgentMessage> messages, AgentEventSink sink, AtomicReference<String> summary,
                    ObjectMapper objectMapper, AgentProperties properties) {
@@ -31,7 +36,7 @@ final class TurnTranscript extends ArrayList<AgentMessage> implements TurnUsage.
     }
 
     @Override
-    public TurnUsage turnUsage(java.util.Set<String> unreachedCalls) {
+    public TurnUsage turnUsage(Set<String> unreachedCalls) {
         return usageTracker.snapshot(unreachedCalls);
     }
 
@@ -61,7 +66,7 @@ final class TurnTranscript extends ArrayList<AgentMessage> implements TurnUsage.
         }
         if (AgentMessage.TOOL.equals(message.role())) {
             // Counted after applying this result, so it shows the step it took itself.
-            var envelope = (com.fasterxml.jackson.databind.node.ObjectNode) readEnvelope(objectMapper, message.content());
+            var envelope = (ObjectNode) readEnvelope(objectMapper, message.content());
             usageTracker.accept(message, envelope);
             envelope.put("remainingSteps", remainingSteps());
             AgentMessage stored = message.withContent(envelope.toString());
@@ -77,7 +82,7 @@ final class TurnTranscript extends ArrayList<AgentMessage> implements TurnUsage.
     }
 
     @Override
-    public boolean addAll(int index, java.util.Collection<? extends AgentMessage> messages) {
+    public boolean addAll(int index, Collection<? extends AgentMessage> messages) {
         boolean changed = super.addAll(index, messages);
         if (changed) {
             usageTracker.reset(this);

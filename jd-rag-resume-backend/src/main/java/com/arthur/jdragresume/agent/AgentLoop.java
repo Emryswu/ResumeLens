@@ -146,7 +146,7 @@ public class AgentLoop {
             AgentEventSink sink,
             BooleanSupplier cancelled
     ) {
-        return run(input, approval, context, sink, cancelled, services.clock().getAsLong());
+        return run(input, approval, context, sink, cancelled, services.nowMillis());
     }
 
     /**
@@ -199,7 +199,7 @@ public class AgentLoop {
                 if (cancelled.getAsBoolean()) {
                     return TurnFinisher.cancelled(transcript, steps);
                 }
-                long remainingMs = deadline - services.clock().getAsLong();
+                long remainingMs = deadline - services.nowMillis();
                 if (remainingMs <= 0) {
                     return TurnFinisher.fail(sink, transcript, steps, State.TIMED_OUT, "AGENT_TIMEOUT", "本轮处理超时，请把问题拆小一些再试");
                 }

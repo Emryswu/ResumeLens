@@ -32,6 +32,10 @@ record AgentLoopServices(
                 ? JobSearchContext.empty() : conversations.searchContext(context.run());
     }
 
+    long nowMillis() {
+        return clock.getAsLong();
+    }
+
     Duration callTimeout(long deadline, BooleanSupplier cancelled) {
         requireActive(deadline, cancelled);
         return Duration.ofMillis(Math.min(deadline - clock.getAsLong(), properties.getModelCallTimeoutSeconds() * 1000));

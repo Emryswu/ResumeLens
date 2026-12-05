@@ -1,13 +1,16 @@
 package com.arthur.jdragresume.agent;
 
-import com.arthur.jdragresume.common.LogSafe;
+import com.arthur.jdragresume.agent.AgentLoop.PendingConfirmation;
+import com.arthur.jdragresume.agent.AgentLoop.StepEvent;
+import com.arthur.jdragresume.agent.AgentLoop.StepStartedEvent;
 import com.arthur.jdragresume.agent.tool.AgentTool;
 import com.arthur.jdragresume.agent.tool.AgentToolContext;
 import com.arthur.jdragresume.agent.tool.GetJobSearchPreferencesTool;
 import com.arthur.jdragresume.agent.tool.GetResumeTool;
-import com.arthur.jdragresume.agent.tool.ToolText;
-import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
 import com.arthur.jdragresume.agent.tool.ResumeEvidenceValidator;
+import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
+import com.arthur.jdragresume.agent.tool.ToolText;
+import com.arthur.jdragresume.common.LogSafe;
 import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.exception.ResourceNotFoundException;
 import com.arthur.jdragresume.exception.ToolNotStartedException;
@@ -17,10 +20,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
-
-import com.arthur.jdragresume.agent.AgentLoop.StepStartedEvent;
-import com.arthur.jdragresume.agent.AgentLoop.StepEvent;
-import com.arthur.jdragresume.agent.AgentLoop.PendingConfirmation;
 
 final class ToolCallExecutor {
     private final AgentLoopServices services;
@@ -98,14 +97,14 @@ final class ToolCallExecutor {
             if (!refusals.isEmpty() && submission.recommendations().isEmpty()
                     && refusals.size() == submission.rejected().size()) {
                 String message = String.join("\n", refusals);
-                rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
+                rejectBeforeExecution(call, sink, transcript, services.nowMillis() - started,
                         ResumeEvidenceValidator.CODE, message, message);
                 return;
             }
         }
         String dataJson = data.toString();
         String content = ToolEnvelope.ok(call.name(), data, dataJson, tool.resultMaxChars(services.properties().getToolResultMaxChars()));
-        record(call, sink, transcript, services.clock().getAsLong() - started, content, true, null, dataJson, tool.stepFacts(result));
+        record(call, sink, transcript, services.nowMillis() - started, content, true, null, dataJson, tool.stepFacts(result));
         if (JobSearchWorkflow.TOOL.equals(call.name()) && context.run() != null && services.conversations() != null
                 && JobSearchStopPolicy.haltReason(TurnTranscript.readEnvelope(services.objectMapper(), content)) == null) {
             JsonNode arguments = readArguments(call.arguments());
@@ -124,10 +123,10 @@ final class ToolCallExecutor {
             AgentEventSink sink,
             List<AgentMessage> transcript
     ) {
-        long started = services.clock().getAsLong();
+        long started = services.nowMillis();
         Prepared prepared = prepare(call, tool);
         if (prepared.error() != null) {
-            record(call, sink, transcript, services.clock().getAsLong() - started, prepared.error(), false, prepared.errorCode(), prepared.errorMessage());
+            record(call, sink, transcript, services.nowMillis() - started, prepared.error(), false, prepared.errorCode(), prepared.errorMessage());
             return null;
         }
         try {
@@ -136,7 +135,7 @@ final class ToolCallExecutor {
         } catch (RuntimeException ex) {
             // The preview only checks the call; the tool has not run.
             ToolFailure failure = ToolFailure.of(ex, call.name());
-            rejectBeforeExecution(call, sink, transcript, services.clock().getAsLong() - started,
+            rejectBeforeExecution(call, sink, transcript, services.nowMillis() - started,
                     failure.code(), failure.message(), failure.message());
             return null;
         }
@@ -151,7 +150,7 @@ final class ToolCallExecutor {
             long deadline,
             BooleanSupplier cancelled
     ) {
-        long started = services.clock().getAsLong();
+        long started = services.nowMillis();
         if (tool == null) {
             String message = "未知工具 " + call.name() + "，可用工具：" + services.registry().names();
             rejectBeforeExecution(call, sink, transcript, 0, "UNKNOWN_TOOL", message, message);
@@ -181,7 +180,7 @@ final class ToolCallExecutor {
             recordSearchContextSideEffects(call.name(), result, context);
             recordResult(tool, call, result, context, sink, transcript, started);
         } catch (RuntimeException ex) {
-            recordFailure(call, sink, transcript, services.clock().getAsLong() - started, ex);
+            recordFailure(call, sink, transcript, services.nowMillis() - started, ex);
         }
     }
 

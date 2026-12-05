@@ -1,21 +1,20 @@
 package com.arthur.jdragresume.agent;
 
-import com.arthur.jdragresume.common.LogSafe;
+import com.arthur.jdragresume.agent.AgentLoop.DoneEvent;
+import com.arthur.jdragresume.agent.AgentLoop.Outcome;
+import com.arthur.jdragresume.agent.AgentLoop.State;
+import com.arthur.jdragresume.agent.AgentLoop.TurnOptions;
 import com.arthur.jdragresume.agent.tool.AgentToolContext;
+import com.arthur.jdragresume.common.LogSafe;
 import com.arthur.jdragresume.exception.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.LinkedHashMap;
 import java.util.function.BooleanSupplier;
-
-import com.arthur.jdragresume.agent.AgentLoop.Outcome;
-import com.arthur.jdragresume.agent.AgentLoop.State;
-import com.arthur.jdragresume.agent.AgentLoop.TurnOptions;
-import com.arthur.jdragresume.agent.AgentLoop.DoneEvent;
 
 final class TurnFinisher {
     private final AgentModel model;

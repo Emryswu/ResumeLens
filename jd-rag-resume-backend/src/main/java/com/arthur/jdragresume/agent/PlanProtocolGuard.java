@@ -1,13 +1,12 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.agent.AgentLoop.Outcome;
+import com.arthur.jdragresume.agent.AgentLoop.PlanEvent;
+import com.arthur.jdragresume.agent.AgentLoop.State;
 import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
 import com.arthur.jdragresume.exception.BusinessException;
 
 import java.util.List;
-
-import com.arthur.jdragresume.agent.AgentLoop.PlanEvent;
-import com.arthur.jdragresume.agent.AgentLoop.Outcome;
-import com.arthur.jdragresume.agent.AgentLoop.State;
 
 final class PlanProtocolGuard {
     private final AgentLoopServices services;
