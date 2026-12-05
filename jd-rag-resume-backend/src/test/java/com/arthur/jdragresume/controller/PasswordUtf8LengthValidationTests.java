@@ -68,6 +68,7 @@ class PasswordUtf8LengthValidationTests {
         existingUser.setEmail("arthur@example.com");
         existingUser.setDisplayName("Arthur");
         existingUser.setPasswordHash(passwordEncoder.encode("secret123"));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(java.util.Optional.of(existingUser));
 
         JwtProperties jwtProperties = new JwtProperties();
         jwtProperties.setSecret("0123456789abcdef0123456789abcdef");

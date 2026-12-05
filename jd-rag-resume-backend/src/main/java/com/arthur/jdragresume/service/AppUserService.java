@@ -48,7 +48,9 @@ public class AppUserService {
 
     @Transactional
     public UpdatedUser updateMe(UserRequest request, String ip) {
-        AppUser user = currentUserService.getCurrentUser();
+        Long userId = currentUserService.getCurrentUser().getId();
+        AppUser user = appUserRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("user", userId));
         boolean passwordChanged = request.password() != null && !request.password().isBlank();
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         boolean emailChanged = user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email);
