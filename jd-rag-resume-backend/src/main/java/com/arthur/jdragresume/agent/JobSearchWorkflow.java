@@ -1,5 +1,13 @@
 package com.arthur.jdragresume.agent;
 
+import com.arthur.jdragresume.agent.tool.CheckJobPreferencesTool;
+import com.arthur.jdragresume.agent.tool.CollectBossJobsTool;
+import com.arthur.jdragresume.agent.tool.GetJobSearchPreferencesTool;
+import com.arthur.jdragresume.agent.tool.GetJobTool;
+import com.arthur.jdragresume.agent.tool.GetResumeTool;
+import com.arthur.jdragresume.agent.tool.RankJobsForResumeTool;
+import com.arthur.jdragresume.agent.tool.SearchJobsTool;
+import com.arthur.jdragresume.agent.tool.VerifyBossJobTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -20,8 +28,8 @@ import java.util.Set;
  * or silently widen the user's hard constraints.
  */
 final class JobSearchWorkflow {
-    static final String TOOL = "collect_boss_jobs";
-    static final String VERIFY_TOOL = "verify_boss_job";
+    static final String TOOL = CollectBossJobsTool.TOOL;
+    static final String VERIFY_TOOL = VerifyBossJobTool.TOOL;
     /** Every tool that loads BOSS pages must be listed here so AgentLoop checks it against the budget. */
     static final Set<String> BOSS_TOOLS = Set.of(TOOL, VERIFY_TOOL);
     static final String BUDGET_ERROR = "JOB_SEARCH_BUDGET";
@@ -112,7 +120,7 @@ final class JobSearchWorkflow {
                 for (AgentMessage.ToolCall call : message.toolCalls()) {
                     if (call.id().equals(excludeCallId)) continue;
                     if (governs(call.name())) pendingBossCalls.add(call.id());
-                    if ("check_job_preferences".equals(call.name())) {
+                    if (CheckJobPreferencesTool.TOOL.equals(call.name())) {
                         pendingChecks.put(call.id(), parse(mapper, call.arguments()).path("jobId").asLong(-1));
                         continue;
                     }
@@ -139,8 +147,8 @@ final class JobSearchWorkflow {
                 }
             }
             if (!AgentMessage.TOOL.equals(message.role())) continue;
-            JsonNode result = parse(mapper, message.content());
-            if (result.path("ok").asBoolean(false) && "rank_jobs_for_resume".equals(result.path("tool").asText())) {
+            JsonNode result = parseEnvelope(transcript, mapper, message);
+            if (result.path("ok").asBoolean(false) && RankJobsForResumeTool.TOOL.equals(result.path("tool").asText())) {
                 hasRanked = true;
                 latestSuggestedVerify.clear();
                 latestExpiredCandidates.clear();
@@ -164,10 +172,10 @@ final class JobSearchWorkflow {
             if (result.path("ok").asBoolean(false)) {
                 String toolName = result.path("tool").asText();
                 JsonNode okData = result.path("untrusted_data");
-                if ("get_job".equals(toolName) && okData.path("jobId").canConvertToLong()
+                if (GetJobTool.TOOL.equals(toolName) && okData.path("jobId").canConvertToLong()
                         && okData.hasNonNull("location")) {
                     jobLocations.put(okData.path("jobId").asLong(), okData.path("location").asText());
-                } else if ("search_jobs".equals(toolName)) {
+                } else if (SearchJobsTool.TOOL.equals(toolName)) {
                     for (JsonNode item : okData.path("jobs")) {
                         if (item.path("jobId").canConvertToLong() && item.hasNonNull("location")) {
                             jobLocations.put(item.path("jobId").asLong(), item.path("location").asText());
@@ -259,10 +267,10 @@ final class JobSearchWorkflow {
         Set<Long> collected = new LinkedHashSet<>();
         for (AgentMessage message : transcript.subList(TurnUsage.turnStart(transcript), transcript.size())) {
             if (!AgentMessage.TOOL.equals(message.role())) continue;
-            JsonNode result = parse(mapper, message.content());
+            JsonNode result = parseEnvelope(transcript, mapper, message);
             if (!result.path("ok").asBoolean(false)) continue;
             JsonNode data = result.path("untrusted_data");
-            if ("rank_jobs_for_resume".equals(result.path("tool").asText())) {
+            if (RankJobsForResumeTool.TOOL.equals(result.path("tool").asText())) {
                 ranked.clear();
                 for (JsonNode match : data.path("matches")) {
                     if (match.path("jobId").canConvertToLong()) ranked.add(match.path("jobId").asLong());
@@ -387,12 +395,12 @@ final class JobSearchWorkflow {
         boolean preferences = context.preferencesLoaded();
         for (AgentMessage message : transcript) {
             if (!AgentMessage.TOOL.equals(message.role())) continue;
-            JsonNode result = parse(mapper, message.content());
+            JsonNode result = parseEnvelope(transcript, mapper, message);
             if (!result.path("ok").asBoolean(false)) continue;
-            if ("get_resume".equals(result.path("tool").asText())
+            if (GetResumeTool.TOOL.equals(result.path("tool").asText())
                     && result.path("untrusted_data").hasNonNull("resumeId")
                     && result.path("untrusted_data").hasNonNull("text")) resume = true;
-            if ("get_job_search_preferences".equals(result.path("tool").asText())) preferences = true;
+            if (GetJobSearchPreferencesTool.TOOL.equals(result.path("tool").asText())) preferences = true;
         }
         return resume && preferences;
     }
@@ -404,11 +412,23 @@ final class JobSearchWorkflow {
         for (int i = transcript.size() - 1; i >= 0; i--) {
             AgentMessage message = transcript.get(i);
             if (!AgentMessage.TOOL.equals(message.role())) continue;
-            JsonNode result = parse(mapper, message.content());
-            return "rank_jobs_for_resume".equals(result.path("tool").asText())
+            JsonNode result = parseEnvelope(transcript, mapper, message);
+            return RankJobsForResumeTool.TOOL.equals(result.path("tool").asText())
                     && result.path("ok").asBoolean(false);
         }
         return false;
+    }
+
+    private static JsonNode parseEnvelope(List<AgentMessage> transcript, ObjectMapper mapper, AgentMessage message) {
+        if (transcript instanceof TurnUsage.Source source) {
+            JsonNode cached = source.parsedEnvelope(message);
+            if (cached != null) return cached;
+        }
+        JsonNode resolved = parse(mapper, message.content());
+        if (transcript instanceof TurnUsage.Source source) {
+            source.cacheEnvelope(message, resolved);
+        }
+        return resolved;
     }
 
     private static JsonNode parse(ObjectMapper mapper, String json) {

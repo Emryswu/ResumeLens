@@ -18,6 +18,8 @@ import java.util.List;
  */
 @Component
 public class SearchResumeEvidenceTool implements AgentTool {
+    public static final String TOOL = "search_resume_evidence";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     private static final int CHUNK_LIMIT = 600;
@@ -41,7 +43,7 @@ public class SearchResumeEvidenceTool implements AgentTool {
 
     @Override
     public String name() {
-        return "search_resume_evidence";
+        return TOOL;
     }
 
     @Override

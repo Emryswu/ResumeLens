@@ -233,7 +233,8 @@ class RefreshTokenRepositoryMySqlTests {
 
         RefreshToken changed = refreshTokenRepository.findById(active.getId()).orElseThrow();
         assertEquals(now, changed.getRevokedAt());
-        assertEquals("PASSWORD_CHANGED", changed.getReplacedByHash());
+        assertEquals(null, changed.getReplacedByHash());
+        assertEquals("PASSWORD_CHANGED", changed.getRevokeReason());
         assertEquals(now.minusDays(1),
                 refreshTokenRepository.findById(previouslyRevoked.getId()).orElseThrow().getRevokedAt());
         assertEquals(null, refreshTokenRepository.findById(otherToken.getId()).orElseThrow().getRevokedAt());

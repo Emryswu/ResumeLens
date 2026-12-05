@@ -10,6 +10,13 @@ const CLIENT_IP_SOURCE_HEADERS = [
   "x-forwarded-for",
   "x-real-ip",
 ] as const;
+const FORWARDED_PROXY_HEADERS = [
+  "forwarded",
+  "x-forwarded-host",
+  "x-forwarded-port",
+  "x-forwarded-proto",
+  "x-forwarded-prefix",
+] as const;
 
 function address(value: string) {
   return isIP(value) ? ipaddr.process(value).toString() : null;
@@ -143,6 +150,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     "accept-encoding",
     BFF_CLIENT_IP_HEADER,
     ...CLIENT_IP_SOURCE_HEADERS,
+    ...FORWARDED_PROXY_HEADERS,
     ...(isTicketVerifyPost ? ["cookie", "authorization"] : []),
   ].forEach((name) => headers.delete(name));
   const ip = clientIp(context.peer, request.headers);

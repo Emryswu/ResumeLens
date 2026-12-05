@@ -7,7 +7,6 @@ import com.arthur.jdragresume.exception.GlobalExceptionHandler;
 import com.arthur.jdragresume.repository.AppUserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -90,10 +89,8 @@ class CurrentUserServiceTests {
                 (proxy, method, args) -> Optional.empty()
         );
         CurrentUserService currentUserService = new CurrentUserService(repository);
-        StaticListableBeanFactory beans = new StaticListableBeanFactory();
-        beans.addBean("globalExceptionHandler", new GlobalExceptionHandler());
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new ProbeController(currentUserService))
-                .setControllerAdvice(new UnauthorizedBusinessExceptionAdvice(beans.getBeanProvider(GlobalExceptionHandler.class)))
+                .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
         mvc.perform(get("/test/current-user"))

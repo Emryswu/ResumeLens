@@ -70,7 +70,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         SecurityProblemSupport.class,
         JwtService.class,
         GlobalExceptionHandler.class,
-        UnauthorizedBusinessExceptionAdvice.class,
         CurrentUserService.class,
         ResumeService.class,
         JobDescriptionService.class,

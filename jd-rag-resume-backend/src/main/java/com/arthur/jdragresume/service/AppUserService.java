@@ -4,6 +4,7 @@ import com.arthur.jdragresume.dto.user.UserRequest;
 import com.arthur.jdragresume.dto.user.UserResponse;
 import com.arthur.jdragresume.entity.AppUser;
 import com.arthur.jdragresume.exception.BusinessException;
+import com.arthur.jdragresume.exception.ErrorCode;
 import com.arthur.jdragresume.exception.ResourceNotFoundException;
 
 import java.util.Locale;
@@ -48,7 +49,9 @@ public class AppUserService {
 
     @Transactional
     public UpdatedUser updateMe(UserRequest request, String ip) {
-        AppUser user = currentUserService.getCurrentUser();
+        Long userId = currentUserService.getCurrentUserId();
+        AppUser user = appUserRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED, "current user no longer exists"));
         boolean passwordChanged = request.password() != null && !request.password().isBlank();
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         boolean emailChanged = user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email);
@@ -76,6 +79,7 @@ public class AppUserService {
         user.setDisplayName(request.displayName());
         if (passwordChanged) {
             user.setPasswordHash(passwordEncoder.encode(request.password()));
+            user.incrementPasswordVersion();
         }
         AppUser savedUser = appUserRepository.save(user);
         if (passwordChanged) {

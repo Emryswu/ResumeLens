@@ -39,10 +39,16 @@ class AppUserRateLimitTests {
         user.setPasswordHash("stored-hash");
 
         AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByIdForUpdate(anyLong())).thenAnswer(invocation -> java.util.Optional.of(user));
         when(users.save(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
         passwords = mock(PasswordEncoder.class);
         when(passwords.matches(eq("correct123"), eq("stored-hash"))).thenReturn(true);
         CurrentUserService currentUser = new CurrentUserService(users) {
+            @Override
+            public Long getCurrentUserId() {
+                return user.getId();
+            }
+
             @Override
             public AppUser getCurrentUser() {
                 return user;

@@ -37,6 +37,9 @@ public class RefreshToken extends AuditableEntity {
     @Column(length = 64)
     private String replacedByHash;
 
+    @Column(length = 64)
+    private String revokeReason;
+
     public Long getId() {
         return id;
     }
@@ -87,5 +90,13 @@ public class RefreshToken extends AuditableEntity {
 
     public void setReplacedByHash(String replacedByHash) {
         this.replacedByHash = replacedByHash;
+    }
+
+    public String getRevokeReason() {
+        return revokeReason;
+    }
+
+    public void setRevokeReason(String revokeReason) {
+        this.revokeReason = revokeReason;
     }
 }

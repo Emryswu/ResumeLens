@@ -16,9 +16,18 @@ function javaFiles(dir: string): string[] {
   });
 }
 
+function extractToolName(source: string): string | null {
+  const literal = /public\s+String\s+name\s*\(\s*\)\s*\{\s*return\s+"([^"]+)"\s*;/.exec(source)?.[1];
+  if (literal) return literal;
+  const ident = /public\s+String\s+name\s*\(\s*\)\s*\{\s*return\s+(\w+)\s*;/.exec(source)?.[1];
+  if (!ident) return null;
+  const constant = new RegExp(`\\bstatic\\s+final\\s+String\\s+${ident}\\s*=\\s*"([^"]+)"\\s*;`).exec(source)?.[1];
+  return constant ?? null;
+}
+
 /**
  * Every class implementing AgentTool, directly or through an interface that extends it (DeferrableTool), with
- * the literal its name() returns (null when it is not a plain literal).
+ * the literal its name() returns (directly or via a static final String constant; null otherwise).
  */
 function backendTools(): { file: string; name: string | null }[] {
   const sources = javaFiles(backendDir).map((path) => ({ file: relative(backendDir, path), source: readFileSync(path, "utf8") }));
@@ -29,7 +38,7 @@ function backendTools(): { file: string; name: string | null }[] {
     .filter(({ source }) => implementsTool.test(source))
     .map(({ file, source }) => ({
       file,
-      name: /public\s+String\s+name\s*\(\s*\)\s*\{\s*return\s+"([^"]+)"\s*;/.exec(source)?.[1] ?? null,
+      name: extractToolName(source),
     }));
 }
 

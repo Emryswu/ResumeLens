@@ -30,6 +30,8 @@ public class RefreshTokenService {
     private static final Base64.Encoder TOKEN_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final int CLEANUP_BATCH_SIZE = 500;
     private static final String PASSWORD_CHANGED = "PASSWORD_CHANGED";
+    private static final String LOGOUT = "LOGOUT";
+    private static final String EXPIRED = "EXPIRED";
     private static final long EXPIRED_TOKEN_RETENTION_DAYS = 1;
 
     private final RefreshTokenRepository refreshTokenRepository;
@@ -61,7 +63,7 @@ public class RefreshTokenService {
                 .orElseThrow(() -> invalid("refresh token is invalid"));
 
         if (current.getRevokedAt() != null) {
-            if (PASSWORD_CHANGED.equals(current.getReplacedByHash())) {
+            if (PASSWORD_CHANGED.equals(current.getRevokeReason())) {
                 throw invalid("密码已修改，请重新登录");
             }
             refreshTokenRepository.revokeActiveFamily(current.getFamilyId(), now);
@@ -69,6 +71,7 @@ public class RefreshTokenService {
         }
         if (!current.getExpiresAt().isAfter(now)) {
             current.setRevokedAt(now);
+            current.setRevokeReason(EXPIRED);
             refreshTokenRepository.save(current);
             throw new BusinessException("REFRESH_TOKEN_EXPIRED", "refresh token has expired");
         }
@@ -87,6 +90,7 @@ public class RefreshTokenService {
         refreshTokenRepository.findByTokenHashForUpdate(hash(rawToken)).ifPresent(token -> {
             if (token.getRevokedAt() == null) {
                 token.setRevokedAt(now);
+                token.setRevokeReason(LOGOUT);
                 refreshTokenRepository.save(token);
             }
         });

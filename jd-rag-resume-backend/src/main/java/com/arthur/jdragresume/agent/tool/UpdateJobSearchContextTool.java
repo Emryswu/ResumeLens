@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
 /** Explicit conversation-scoped filter changes without opening a BOSS page. */
 @Component
 public class UpdateJobSearchContextTool implements AgentTool {
+    public static final String TOOL = "update_job_search_context";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     private final ConversationStore conversations;
@@ -29,7 +31,7 @@ public class UpdateJobSearchContextTool implements AgentTool {
         this.profile = profile;
     }
 
-    @Override public String name() { return "update_job_search_context"; }
+    @Override public String name() { return TOOL; }
 
     @Override public String description() {
         return "明确修改本会话岗位搜索条件，不打开浏览器。只传用户本轮明确要改变的字段；"

@@ -45,7 +45,7 @@ public class SubmitRecommendationsTool implements AgentTool {
         this.conversations = conversations;
     }
 
-    @Override public String name() { return "submit_recommendations"; }
+    @Override public String name() { return TOOL; }
 
     @Override public String description() {
         return "正式推荐岗位前必须调用此工具提交 recommendations 数组，传当前简历 resumeId，每项包含 jobId、reason、evidence 和至少 1 条 resumeEvidence：{quote, supports}。"
@@ -92,7 +92,7 @@ public class SubmitRecommendationsTool implements AgentTool {
             String citationProblem = ResumeEvidenceValidator.validate(proposal.path("resumeEvidence"), storedText);
             if (citationProblem != null) {
                 rejected.add(new Rejected(id, label, label + "（jobId=" + id + "）" + citationProblem
-                        + "；下一步调用 get_resume({\"resumeId\":" + resumeId
+                        + "；下一步调用 " + GetResumeTool.TOOL + "({\"resumeId\":" + resumeId
                         + "}) 重读原文，再仅重提被拒推荐。", true));
                 continue;
             }
@@ -126,7 +126,7 @@ public class SubmitRecommendationsTool implements AgentTool {
             }
             if (freshness.expired(job)) {
                 rejected.add(new Rejected(id, label, "JD 核实已过期（超过 " + freshness.maxAge().toDays()
-                        + " 天），下一步调用 verify_boss_job({\"jobId\":" + id + "}) 重新核实，再重提这条"));
+                        + " 天），下一步调用 " + VerifyBossJobTool.TOOL + "({\"jobId\":" + id + "}) 重新核实，再重提这条"));
                 continue;
             }
             String original = (job.description() == null ? "" : job.description()) + "\n"

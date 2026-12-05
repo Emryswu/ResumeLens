@@ -202,7 +202,7 @@ public class AiAnalysisWorker {
             log.warn("AI analysis {} rejected: model response is not valid analysis JSON: failure={}",
                     historyId, ex.failure());
             historyUpdateService.failIfPendingAndRefund(historyId, VALIDATION_FAILED_SUMMARY, ex.getCode());
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             // Type, code and our own failing line only (LogSafe): messages can carry resume text. The user sees the generic summary.
             log.error("Async AI analysis {} failed {}", historyId, LogSafe.describe(ex));
             historyUpdateService.failIfPending(historyId, GENERIC_FAILED_SUMMARY);

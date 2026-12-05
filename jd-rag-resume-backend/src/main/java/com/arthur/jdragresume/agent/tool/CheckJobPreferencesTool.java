@@ -18,6 +18,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class CheckJobPreferencesTool implements AgentTool {
+    public static final String TOOL = "check_job_preferences";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     private final JobDescriptionService jobs;
@@ -43,7 +45,7 @@ public class CheckJobPreferencesTool implements AgentTool {
         this.conversations = conversations;
     }
 
-    @Override public String name() { return "check_job_preferences"; }
+    @Override public String name() { return TOOL; }
     @Override public String description() {
         return "把用户自己填写的学历、毕业时间、工作经验、在校状态和实习到岗条件与 FULL JD 对照。"
                 + "BLOCKED 是明确冲突，UNKNOWN 表示缺少可靠信息，LOWER_PRIORITY 只是地理偏好不合。"

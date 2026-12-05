@@ -11,6 +11,8 @@ import java.util.List;
 
 @Component
 public class ListResumesTool implements AgentTool {
+    public static final String TOOL = "list_resumes";
+
     @Override public boolean emptyResultIsValid() { return true; }
 
     static final int PAGE_SIZE = 5;
@@ -26,7 +28,7 @@ public class ListResumesTool implements AgentTool {
 
     @Override
     public String name() {
-        return "list_resumes";
+        return TOOL;
     }
 
     @Override

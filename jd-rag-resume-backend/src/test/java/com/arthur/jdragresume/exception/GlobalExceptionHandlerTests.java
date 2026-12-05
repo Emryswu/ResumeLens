@@ -128,4 +128,37 @@ class GlobalExceptionHandlerTests {
                 handler.handleBusiness(new BusinessException("RESUME_TEXT_EMPTY", "empty")).getStatusCode()
         );
     }
+
+    @Test
+    void mapsErrorCodeEnumValuesIncludingUnauthorizedAndFallsBackTo400ForUnknownCodes() {
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                handler.handleBusiness(new BusinessException(ErrorCode.UNAUTHORIZED, "unauthenticated")).getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                handler.handleBusiness(new BusinessException("UNAUTHORIZED", "unauthenticated")).getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.PAYLOAD_TOO_LARGE,
+                handler.handleBusiness(new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE, "too big")).getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.GATEWAY_TIMEOUT,
+                handler.handleBusiness(new BusinessException(ErrorCode.AI_TIMEOUT, "timed out")).getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.BAD_GATEWAY,
+                handler.handleBusiness(new BusinessException(ErrorCode.AI_REQUEST_FAILED, "bad gateway")).getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.BAD_REQUEST,
+                handler.handleBusiness(new BusinessException("CUSTOM_UNREGISTERED_CODE", "fallback")).getStatusCode()
+        );
+        for (ErrorCode errorCode : ErrorCode.values()) {
+            var response = handler.handleBusiness(new BusinessException(errorCode, "msg"));
+            assertEquals(errorCode.status(), response.getStatusCode(), errorCode.name());
+            assertEquals(errorCode.name(), response.getBody().code());
+        }
+    }
 }

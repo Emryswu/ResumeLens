@@ -2,6 +2,7 @@ package com.arthur.jdragresume.security;
 
 import com.arthur.jdragresume.entity.AppUser;
 import com.arthur.jdragresume.exception.BusinessException;
+import com.arthur.jdragresume.exception.ErrorCode;
 import com.arthur.jdragresume.repository.AppUserRepository;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -16,14 +17,18 @@ public class CurrentUserService {
         this.appUserRepository = appUserRepository;
     }
 
-    public AppUser getCurrentUser() {
+    public Long getCurrentUserId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken
                 || !(authentication.getPrincipal() instanceof JwtUserPrincipal principal)) {
-            throw new BusinessException("UNAUTHORIZED", "current user is not authenticated");
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "current user is not authenticated");
         }
-        return appUserRepository.findById(principal.userId())
-                .orElseThrow(() -> new BusinessException("UNAUTHORIZED", "current user no longer exists"));
+        return principal.userId();
+    }
+
+    public AppUser getCurrentUser() {
+        return appUserRepository.findById(getCurrentUserId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED, "current user no longer exists"));
     }
 }

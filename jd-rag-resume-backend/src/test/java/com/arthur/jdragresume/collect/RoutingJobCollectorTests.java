@@ -150,4 +150,22 @@ class RoutingJobCollectorTests {
         verify(patchright, times(3)).runAction(anyMap(), any(), isNull());
         assertTrue(result.transcript().stream().anyMatch(message -> message.content() != null && message.content().contains("JOB_SEARCH_BUDGET")));
     }
+
+    @Test void jobCollectorHasSingleSessionEntryPointWithNoUnsupportedOverloads() {
+        long startOverloads = java.util.Arrays.stream(JobCollector.class.getDeclaredMethods())
+                .filter(method -> "start".equals(method.getName())).count();
+        long completeOverloads = java.util.Arrays.stream(JobCollector.class.getDeclaredMethods())
+                .filter(method -> "complete".equals(method.getName())).count();
+        assertEquals(1, startOverloads);
+        assertEquals(1, completeOverloads);
+
+        availableBudget();
+        var session = session(CollectorMode.CHROME);
+        for (JobCollector collector : List.<JobCollector>of(extension, router, new PatchrightJobCollector(
+                "http://127.0.0.1:1", "", json, extension, budget))) {
+            assertEquals("BOSS", collector.platform());
+            assertEquals(CollectionResult.Outcome.FAILED, collector.complete(request,
+                    json.valueToTree(Map.of("type", "rejected", "code", "EXTENSION_NOT_FOUND")), session).outcome());
+        }
+    }
 }

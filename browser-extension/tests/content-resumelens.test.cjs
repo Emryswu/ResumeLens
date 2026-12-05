@@ -261,3 +261,207 @@ test("caps pending handshakes while keeping the earliest port reachable", async 
   });
   assert.deepEqual(structuredClone(callResult.resp), { ok: true, result: { ok: true } });
 });
+
+test("same-page remount reconnects after authenticated port sends bridge-disconnect without page reload", async (t) => {
+  const ctx = loadContentScript();
+  t.after(ctx.close);
+
+  const firstHandshake = ctx.postedToPage[0];
+  const port1 = firstHandshake.ports[0];
+  port1.onmessage = (event) => {
+    if (event.data.direction === "request") {
+      port1.postMessage({
+        channel: firstHandshake.message.channel,
+        direction: "response",
+        requestId: event.data.requestId,
+        ok: true,
+        result: { generation: 1 },
+      });
+    }
+  };
+  port1.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: firstHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const firstCall = await ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "prepare",
+    payload: {},
+  });
+  assert.deepEqual(structuredClone(firstCall.resp), { ok: true, result: { generation: 1 } });
+
+  // Simulate ExtensionBridgeHost unmount sending authenticated bridge-disconnect before closing port1.
+  port1.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "bridge-disconnect",
+    nonce: firstHandshake.message.nonce,
+  });
+  port1.close();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  // Content script unlocks and issues a new handshake; remounted bridge also announces bridge-ready.
+  const countAfterDisconnect = ctx.postedToPage.length;
+  assert.equal(countAfterDisconnect >= 2, true);
+  ctx.dispatchWindow({ channel: firstHandshake.message.channel, direction: "bridge-ready" });
+  assert.equal(ctx.postedToPage.length, countAfterDisconnect + 1);
+
+  const remountHandshake = ctx.postedToPage.at(-1);
+  const port2 = remountHandshake.ports[0];
+  const port2Requests = [];
+  port2.onmessage = (event) => {
+    port2Requests.push(event.data);
+    if (event.data.direction === "request") {
+      port2.postMessage({
+        channel: remountHandshake.message.channel,
+        direction: "response",
+        requestId: event.data.requestId,
+        ok: true,
+        result: { generation: 2 },
+      });
+    }
+  };
+  port2.postMessage({
+    channel: remountHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: remountHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const secondCall = await ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "analyze",
+    payload: { resumeId: 1 },
+  });
+  assert.deepEqual(structuredClone(secondCall.resp), { ok: true, result: { generation: 2 } });
+  assert.equal(port2Requests.length, 1);
+  assert.equal(port2Requests[0].nonce, remountHandshake.message.nonce);
+});
+
+test("remount reconnects even if bridge-ready arrives before bridge-disconnect and fails in-flight calls cleanly", async (t) => {
+  const ctx = loadContentScript();
+  t.after(ctx.close);
+
+  const firstHandshake = ctx.postedToPage[0];
+  const port1 = firstHandshake.ports[0];
+  port1.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: firstHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  // Start an in-flight call on port1 that never gets a response because the page unmounts.
+  const inflightCall = ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "prepare",
+    payload: {},
+  });
+
+  // New bridge mounts and posts bridge-ready BEFORE port1's bridge-disconnect arrives.
+  const countBeforeReady = ctx.postedToPage.length;
+  ctx.dispatchWindow({ channel: firstHandshake.message.channel, direction: "bridge-ready" });
+  assert.equal(ctx.postedToPage.length, countBeforeReady, "bridge-ready is ignored while port1 is still confirmed");
+
+  // Now authenticated port1 delivers bridge-disconnect -> fails in-flight call fast and initiates new handshake.
+  port1.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "bridge-disconnect",
+    nonce: firstHandshake.message.nonce,
+  });
+  port1.close();
+
+  const inflightResp = await inflightCall;
+  assert.equal(inflightResp.resp.ok, false);
+  assert.match(inflightResp.resp.error, /断开/);
+
+  assert.equal(ctx.postedToPage.length, countBeforeReady + 1);
+  const remountHandshake = ctx.postedToPage.at(-1);
+  const port2 = remountHandshake.ports[0];
+  port2.onmessage = (event) => {
+    if (event.data.direction === "request") {
+      port2.postMessage({
+        channel: remountHandshake.message.channel,
+        direction: "response",
+        requestId: event.data.requestId,
+        ok: true,
+        result: { recovered: true },
+      });
+    }
+  };
+  port2.postMessage({
+    channel: remountHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: remountHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const recoveredCall = await ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "prepare",
+    payload: {},
+  });
+  assert.deepEqual(structuredClone(recoveredCall.resp), { ok: true, result: { recovered: true } });
+});
+
+test("spoofed window.postMessage bridge-ready or fake disconnect cannot reset or hijack an active port", async (t) => {
+  const ctx = loadContentScript();
+  t.after(ctx.close);
+
+  const firstHandshake = ctx.postedToPage[0];
+  const port1 = firstHandshake.ports[0];
+  const requests = [];
+  port1.onmessage = (event) => {
+    requests.push(event.data);
+    if (event.data.direction === "request") {
+      port1.postMessage({
+        channel: firstHandshake.message.channel,
+        direction: "response",
+        requestId: event.data.requestId,
+        ok: true,
+        result: { activePort: 1 },
+      });
+    }
+  };
+  port1.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: firstHandshake.message.nonce,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const countAfterAck = ctx.postedToPage.length;
+  // Spoofed page window messages (even if claiming bridge-disconnect with the nonce or bridge-ready)
+  ctx.dispatchWindow({ channel: firstHandshake.message.channel, direction: "bridge-ready" });
+  ctx.dispatchWindow({
+    channel: firstHandshake.message.channel,
+    direction: "bridge-disconnect",
+    nonce: firstHandshake.message.nonce,
+  });
+  ctx.dispatchWindow({ type: "bridge-disconnect" });
+  ctx.dispatchWindow({
+    channel: firstHandshake.message.channel,
+    direction: "handshake-ack",
+    nonce: "forged-nonce-123456",
+  });
+  // Even a bridge-disconnect over the port itself with a mismatched nonce must be ignored.
+  port1.postMessage({
+    channel: firstHandshake.message.channel,
+    direction: "bridge-disconnect",
+    nonce: "wrong-nonce-123456",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(ctx.postedToPage.length, countAfterAck);
+
+  const callResult = await ctx.sendRuntimeMessage({
+    type: "RESUMELENS_BRIDGE_CALL",
+    action: "prepare",
+    payload: {},
+  });
+  assert.deepEqual(structuredClone(callResult.resp), { ok: true, result: { activePort: 1 } });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].nonce, firstHandshake.message.nonce);
+});

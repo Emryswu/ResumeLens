@@ -6,6 +6,8 @@ import com.arthur.jdragresume.agent.tool.AgentTool;
 import com.arthur.jdragresume.agent.tool.AgentToolContext;
 import com.arthur.jdragresume.agent.tool.AgentToolRegistry;
 import com.arthur.jdragresume.agent.tool.DeferrableTool;
+import com.arthur.jdragresume.agent.tool.GetJobSearchPreferencesTool;
+import com.arthur.jdragresume.agent.tool.GetResumeTool;
 import com.arthur.jdragresume.agent.tool.ToolText;
 import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
 import com.arthur.jdragresume.agent.tool.ResumeEvidenceValidator;
@@ -597,18 +599,39 @@ public class AgentLoop {
         return done(sink, State.STEP_LIMIT, transcript, steps);
     }
 
-    /** Stamps each tool result with the turn's remaining steps, counted from the transcript itself. */
-    private final class TurnTranscript extends ArrayList<AgentMessage> {
+    /** Stamps each tool result with the turn's remaining steps, counted incrementally from the transcript. */
+    private final class TurnTranscript extends ArrayList<AgentMessage> implements TurnUsage.Source {
         /** Calls of the batch being run that the loop has not come to yet; never meaningful across requests. */
         private final java.util.Set<String> unreached = new java.util.HashSet<>();
         private final AgentEventSink sink;
         private final AtomicReference<String> summary;
+        private final TurnUsage.Tracker usageTracker = new TurnUsage.Tracker(objectMapper);
+        private final java.util.Map<AgentMessage, JsonNode> parsedEnvelopes = new java.util.IdentityHashMap<>();
 
         TurnTranscript(List<AgentMessage> messages, AgentEventSink sink, AtomicReference<String> summary) {
             super(messages);
             this.sink = sink;
             this.summary = summary;
+            usageTracker.reset(this);
         }
+
+        @Override
+        public TurnUsage turnUsage(java.util.Set<String> unreachedCalls) {
+            return usageTracker.snapshot(unreachedCalls);
+        }
+
+        @Override
+        public JsonNode parsedEnvelope(AgentMessage message) {
+            return parsedEnvelopes.get(message);
+        }
+
+        @Override
+        public void cacheEnvelope(AgentMessage message, JsonNode envelope) {
+            if (message != null && envelope != null) {
+                parsedEnvelopes.put(message, envelope);
+            }
+        }
+
         int remainingSteps() { return Math.max(0, properties.getMaxPlanningSteps() - usage(this).toolSteps()); }
 
         void reach(String callId) { unreached.remove(callId); }
@@ -621,15 +644,30 @@ public class AgentLoop {
                 unreached.clear();
                 message.toolCalls().forEach(call -> unreached.add(call.id()));
             }
-            boolean added = super.add(message);
             if (AgentMessage.TOOL.equals(message.role())) {
-                // Counted after appending, so a result shows the step it took itself.
+                // Counted after applying this result, so it shows the step it took itself.
                 var envelope = (com.fasterxml.jackson.databind.node.ObjectNode) readEnvelope(message.content());
+                usageTracker.accept(message, envelope);
                 envelope.put("remainingSteps", remainingSteps());
-                set(size() - 1, message.withContent(envelope.toString()));
+                AgentMessage stored = message.withContent(envelope.toString());
+                parsedEnvelopes.put(stored, envelope);
+                boolean added = super.add(stored);
+                sink.checkpoint(List.copyOf(this), summary.get());
+                return added;
             }
+            usageTracker.accept(message, null);
+            boolean added = super.add(message);
             sink.checkpoint(List.copyOf(this), summary.get());
             return added;
+        }
+
+        @Override
+        public boolean addAll(int index, java.util.Collection<? extends AgentMessage> messages) {
+            boolean changed = super.addAll(index, messages);
+            if (changed) {
+                usageTracker.reset(this);
+            }
+            return changed;
         }
     }
 
@@ -813,12 +851,13 @@ public class AgentLoop {
             List<AgentMessage> transcript,
             long started
     ) {
-        boolean persistSearchFilters = JobSearchWorkflow.TOOL.equals(call.name())
-                && context.run() != null && conversations != null;
+        boolean hasConversation = context.run() != null && conversations != null;
+        boolean persistSearchFilters = JobSearchWorkflow.TOOL.equals(call.name()) && hasConversation;
+        JobSearchContext base = (hasConversation && JobSearchWorkflow.governs(call.name()))
+                ? searchContext(context) : JobSearchContext.empty();
         if (JobSearchWorkflow.TOOL.equals(call.name())) {
             String refusalCode = null;
             String refusalMessage = null;
-            JobSearchContext base = persistSearchFilters ? searchContext(context) : JobSearchContext.empty();
             if (!JobSearchWorkflow.hasPrerequisites(transcript, objectMapper, base)) {
                 refusalCode = "JOB_SEARCH_PREREQUISITES";
                 refusalMessage = "开始 BOSS 采集前必须先 get_resume 读取简历正文，再 get_job_search_preferences 读取求职条件";
@@ -847,9 +886,9 @@ public class AgentLoop {
         // finish or fail before verification attempt/page budget is charged.
         DeferrableTool.Begin earlyResult = tool.beforeBudget(prepared.arguments());
         if (earlyResult == null && JobSearchWorkflow.VERIFY_TOOL.equals(call.name()) && verifyPriority != null) {
-            var progress = JobSearchWorkflow.inspect(transcript, objectMapper, call.id(), searchContext(context));
+            var progress = JobSearchWorkflow.inspect(transcript, objectMapper, call.id(), base);
             String conflict = verifyPriority.refusal(prepared.arguments().path("jobId").asLong(),
-                    context.user().getId(), searchContext(context),
+                    context.user().getId(), base,
                     JobSearchWorkflow.verifyCandidates(transcript, objectMapper),
                     id -> JobSearchWorkflow.refuse(progress, call.name(), objectMapper.createObjectNode().put("jobId", id)));
             if (conflict != null) {
@@ -860,7 +899,7 @@ public class AgentLoop {
         }
         if (earlyResult == null && JobSearchWorkflow.governs(call.name())) {
             String refused = JobSearchWorkflow.refuse(
-                    JobSearchWorkflow.inspect(transcript, objectMapper, call.id(), searchContext(context)),
+                    JobSearchWorkflow.inspect(transcript, objectMapper, call.id(), base),
                     call.name(), prepared.arguments());
             if (refused != null) {
                 rejectBeforeExecution(call, sink, transcript, clock.getAsLong() - started,
@@ -1022,7 +1061,7 @@ public class AgentLoop {
         if (tool instanceof SubmitRecommendationsTool) {
             Long selected = selectedResume(transcript, context);
             if (selected != null && selected != prepared.arguments().path("resumeId").asLong()) {
-                String message = "提交的 resumeId 与当前简历不一致；下一步调用 get_resume({\"resumeId\":"
+                String message = "提交的 resumeId 与当前简历不一致；下一步调用 " + GetResumeTool.TOOL + "({\"resumeId\":"
                         + selected + "}) 重读当前简历原文，再使用该 resumeId 和引用重新提交。";
                 rejectBeforeExecution(call, sink, transcript, 0, ResumeEvidenceValidator.CODE, message, message);
                 return;
@@ -1046,13 +1085,13 @@ public class AgentLoop {
         if (context.run() == null || conversations == null) {
             return;
         }
-        if ("get_resume".equals(toolName)) {
+        if (GetResumeTool.TOOL.equals(toolName)) {
             JsonNode data = ToolEnvelope.toTree(objectMapper, result);
             if (data.path("resumeId").isIntegralNumber() && data.hasNonNull("text")) {
                 long selected = data.path("resumeId").asLong();
                 conversations.updateSearchContext(context.run(), old -> old.selectedResume(selected));
             }
-        } else if ("get_job_search_preferences".equals(toolName)) {
+        } else if (GetJobSearchPreferencesTool.TOOL.equals(toolName)) {
             conversations.updateSearchContext(context.run(), JobSearchContext::preferencesRead);
         }
     }
@@ -1067,9 +1106,15 @@ public class AgentLoop {
             if (!AgentMessage.TOOL.equals(message.role())) {
                 continue;
             }
-            JsonNode result = readEnvelope(message.content());
+            JsonNode result = transcript instanceof TurnUsage.Source source ? source.parsedEnvelope(message) : null;
+            if (result == null) {
+                result = readEnvelope(message.content());
+                if (transcript instanceof TurnUsage.Source source) {
+                    source.cacheEnvelope(message, result);
+                }
+            }
             JsonNode data = result.path("untrusted_data");
-            if ("get_resume".equals(result.path("tool").asText()) && result.path("ok").asBoolean(false)
+            if (GetResumeTool.TOOL.equals(result.path("tool").asText()) && result.path("ok").asBoolean(false)
                     && data.path("resumeId").isIntegralNumber() && data.hasNonNull("text")) {
                 return data.path("resumeId").asLong();
             }

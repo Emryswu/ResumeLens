@@ -25,6 +25,8 @@ import java.util.Map;
  */
 @Component
 public class CollectBossJobsTool implements DeferrableTool {
+    public static final String TOOL = "collect_boss_jobs";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     static final String PLATFORM = "BOSS";
@@ -42,7 +44,7 @@ public class CollectBossJobsTool implements DeferrableTool {
 
     @Override
     public String name() {
-        return "collect_boss_jobs";
+        return TOOL;
     }
 
     @Override

@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** Code owns routing. Platform/login restrictions and partially read results never trigger a second browser. */
@@ -25,22 +26,22 @@ public class RoutingJobCollector implements JobCollector {
     }
 
     @Override public String platform() { return "BOSS"; }
-    @Override public Start start(CollectRequest request) { throw new IllegalStateException("collection session is required"); }
-    @Override public CollectionResult complete(CollectRequest request, JsonNode report) { throw new IllegalStateException("collection session is required"); }
 
     @Override public Start start(CollectRequest request, CollectionSession session) {
-        var command = ((Delegated) extension.start(request)).command();
+        Objects.requireNonNull(session, "collection session is required");
+        var command = ((Delegated) extension.start(request, session)).command();
         Action action = startAction(command, session);
         if (action.report() == null) return new Delegated("browser-extension", "collectBossJobs", action.command());
-        CollectionResult result = extension.complete(request, action.report());
+        CollectionResult result = extension.complete(request, action.report(), session);
         int left = budget.finish(session, session.reservationId(), PatchrightJobCollector.loadedPages(action.report()));
         return new Collected(result.withDiagnostics(left, null));
     }
 
     @Override public CollectionResult complete(CollectRequest request, JsonNode report, CollectionSession session) {
-        CollectionResult original = extension.complete(request, report);
-        Action action = completeAction(((Delegated) extension.start(request)).command(), report, session);
-        CollectionResult result = action.switchReason() == null ? original : extension.complete(request, action.report());
+        Objects.requireNonNull(session, "collection session is required");
+        CollectionResult original = extension.complete(request, report, session);
+        Action action = completeAction(((Delegated) extension.start(request, session)).command(), report, session);
+        CollectionResult result = action.switchReason() == null ? original : extension.complete(request, action.report(), session);
         return result.withDiagnostics(action.dailyPagesLeft(), action.switchReason());
     }
 

@@ -30,6 +30,12 @@ export type ExtensionBridgeReady = {
   direction: "bridge-ready";
 };
 
+export type ExtensionBridgeDisconnect = {
+  channel: typeof EXTENSION_BRIDGE_CHANNEL;
+  direction: "bridge-disconnect";
+  nonce: string;
+};
+
 export type ExtensionBridgeResponse = {
   channel: typeof EXTENSION_BRIDGE_CHANNEL;
   direction: "response";
@@ -161,6 +167,8 @@ export function isExtensionBridgeHandshake(value: unknown): value is ExtensionBr
  * Installs a one-time MessagePort + nonce bridge on `target`.
  * Only the first valid same-origin handshake locks a `(nonce, port)` pair;
  * page-level `window.postMessage` requests and subsequent handshakes are ignored.
+ * Cleanup signals disconnect over the authenticated `MessagePort` before closing it
+ * so a remounted bridge on the same page can cleanly re-handshake.
  */
 export function installExtensionBridge(
   target: BridgeMessageTarget,
@@ -236,6 +244,17 @@ export function installExtensionBridge(
     disposed = true;
     target.removeEventListener("message", onWindowMessage);
     if (lockedPort) {
+      if (lockedNonce) {
+        try {
+          lockedPort.postMessage({
+            channel: EXTENSION_BRIDGE_CHANNEL,
+            direction: "bridge-disconnect",
+            nonce: lockedNonce,
+          } satisfies ExtensionBridgeDisconnect);
+        } catch {
+          // Ignore errors if the port is already closed or detached.
+        }
+      }
       lockedPort.onmessage = null;
       lockedPort.close?.();
       lockedPort = null;

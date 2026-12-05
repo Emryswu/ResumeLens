@@ -22,6 +22,8 @@ import java.util.Map;
  */
 @Component
 public class VerifyBossJobTool implements DeferrableTool {
+    public static final String TOOL = "verify_boss_job";
+
     @Override public boolean emptyResultIsValid() { return false; }
 
     private final JobDescriptionService jobs;
@@ -37,7 +39,7 @@ public class VerifyBossJobTool implements DeferrableTool {
 
     @Override
     public String name() {
-        return "verify_boss_job";
+        return TOOL;
     }
 
     @Override

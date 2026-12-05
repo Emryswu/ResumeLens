@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class GetJobTool implements AgentTool {
+    public static final String TOOL = "get_job";
+
     @Override public boolean emptyResultIsValid() { return true; }
 
     /**
@@ -34,7 +36,7 @@ public class GetJobTool implements AgentTool {
 
     @Override
     public String name() {
-        return "get_job";
+        return TOOL;
     }
 
     @Override

@@ -454,9 +454,9 @@ final class AgentEvalV2 {
             // The real extension collector validates every replayed report; only the page budget is simulated.
             JobCollector collector = new JobCollector() {
                 @Override public String platform() { return extension.platform(); }
-                @Override public Start start(CollectRequest request) { return extension.start(request); }
-                @Override public CollectionResult complete(CollectRequest request, JsonNode report) {
-                    CollectionResult result = extension.complete(request, report);
+                @Override public Start start(CollectRequest request, CollectionSession session) { return extension.start(request, session); }
+                @Override public CollectionResult complete(CollectRequest request, JsonNode report, CollectionSession session) {
+                    CollectionResult result = extension.complete(request, report, session);
                     dailyPagesLeft = Math.max(0, dailyPagesLeft - result.pagesRead());
                     return result.withDiagnostics(dailyPagesLeft, null);
                 }

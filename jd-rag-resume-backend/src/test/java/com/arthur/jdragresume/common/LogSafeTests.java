@@ -1,6 +1,7 @@
 package com.arthur.jdragresume.common;
 
 import com.arthur.jdragresume.exception.BusinessException;
+import com.arthur.jdragresume.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -145,12 +146,16 @@ class LogSafeTests {
 
     @Test
     void businessExceptionDefaultsNullOrBlankCodeAndPreservesCause() {
-        assertEquals(BusinessException.DEFAULT_CODE, new BusinessException(null, "msg").getCode());
+        assertEquals(BusinessException.DEFAULT_CODE, new BusinessException((String) null, "msg").getCode());
         assertEquals(BusinessException.DEFAULT_CODE, new BusinessException("  ", "msg").getCode());
+        assertEquals(BusinessException.DEFAULT_CODE, new BusinessException((ErrorCode) null, "msg").getCode());
         IllegalStateException cause = new IllegalStateException("root");
-        BusinessException wrapped = new BusinessException(null, "msg", cause);
+        BusinessException wrapped = new BusinessException((String) null, "msg", cause);
         assertEquals(BusinessException.DEFAULT_CODE, wrapped.getCode());
         assertSame(cause, wrapped.getCause());
+        BusinessException typedWrapped = new BusinessException(ErrorCode.AI_REQUEST_ERROR, "msg", cause);
+        assertEquals("AI_REQUEST_ERROR", typedWrapped.getCode());
+        assertSame(cause, typedWrapped.getCause());
     }
 
     @Test

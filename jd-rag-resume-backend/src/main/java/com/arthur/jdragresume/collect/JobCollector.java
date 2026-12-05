@@ -19,14 +19,10 @@ public interface JobCollector {
     String platform();
 
     /** Validates the request against this collector's limits and starts it. */
-    Start start(CollectRequest request);
+    Start start(CollectRequest request, CollectionSession session);
 
     /** Turns a delegate's report for {@code request} into a result; rejects a report that does not fit. */
-    CollectionResult complete(CollectRequest request, JsonNode report);
-
-    default Start start(CollectRequest request, CollectionSession session) { return start(request); }
-
-    default CollectionResult complete(CollectRequest request, JsonNode report, CollectionSession session) { return complete(request, report); }
+    CollectionResult complete(CollectRequest request, JsonNode report, CollectionSession session);
 
     sealed interface Start permits Collected, Delegated {
     }

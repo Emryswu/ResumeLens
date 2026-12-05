@@ -1,7 +1,11 @@
 package com.arthur.jdragresume.agent;
 
 import com.arthur.jdragresume.agent.tool.AgentToolRegistry;
+import com.arthur.jdragresume.agent.tool.CheckJobPreferencesTool;
+import com.arthur.jdragresume.agent.tool.GetJobTool;
+import com.arthur.jdragresume.agent.tool.GetResumeTool;
 import com.arthur.jdragresume.agent.tool.SubmitRecommendationsTool;
+import com.arthur.jdragresume.agent.tool.VerifyBossJobTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
@@ -16,15 +20,15 @@ import java.util.Set;
 final class AgentTurnPromptBuilder {
     private static final Set<String> REPAIR_TOOLS = Set.of(
             SubmitRecommendationsTool.TOOL,
-            "get_resume",
-            "get_job",
-            "verify_boss_job",
-            "check_job_preferences"
+            GetResumeTool.TOOL,
+            GetJobTool.TOOL,
+            VerifyBossJobTool.TOOL,
+            CheckJobPreferencesTool.TOOL
     );
     private static final Set<String> CANDIDATE_EVAL_TOOLS = Set.of(
-            JobSearchWorkflow.VERIFY_TOOL,
-            "get_job",
-            "check_job_preferences",
+            VerifyBossJobTool.TOOL,
+            GetJobTool.TOOL,
+            CheckJobPreferencesTool.TOOL,
             SubmitRecommendationsTool.TOOL
     );
 
@@ -135,8 +139,8 @@ final class AgentTurnPromptBuilder {
         if (workflow.canVerifyMore()) {
             allowed.add(JobSearchWorkflow.VERIFY_TOOL);
         }
-        allowed.add("get_job");
-        allowed.add("check_job_preferences");
+        allowed.add(GetJobTool.TOOL);
+        allowed.add(CheckJobPreferencesTool.TOOL);
         if (!deferSubmitForExpired) {
             allowed.add(SubmitRecommendationsTool.TOOL);
         }

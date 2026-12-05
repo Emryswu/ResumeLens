@@ -5,7 +5,14 @@ const collectRunner = require("../src/collect-runner.js");
 const search = require("../src/boss-search.js");
 
 const SEARCH_URL = "https://www.zhipin.com/web/geek/job?query=Java&city=101280600";
-const COMMAND = { taskId: "call_1", keyword: "Java 后端实习", city: "深圳", maxPages: 3 };
+const COMMAND = {
+  taskId: "call_1",
+  keyword: "Java 后端实习",
+  city: "深圳",
+  maxPages: 3,
+  pageAllowance: 3,
+  budgetDate: "2026-10-22",
+};
 
 function memoryStorage() {
   const data = new Map();
@@ -89,7 +96,7 @@ test("per-page source counts survive reconnects and reach the BOSS banner withou
   browser.showProgress = async (tabId, task) => banners.push({ tabId, task: structuredClone(task) });
   browser.closeTab = async () => assert.fail("search tabs must remain open");
   const { runner } = setup({ browser });
-  const { events, task } = await runToEnd(runner, { ...COMMAND, maxPages: 2 });
+  const { events, task } = await runToEnd(runner, { ...COMMAND, maxPages: 2, pageAllowance: 2 });
   assert.deepEqual(task.pageLog, [
     { page: 1, api: 1, dom: 1 },
     { page: 2, api: 0, dom: 1 },
@@ -123,7 +130,7 @@ test("the backend's Shanghai budget date is accepted after midnight in a UTC run
   const instant = Date.parse("2026-10-24T17:30:00Z");
   assert.equal(new Date(instant).getDate(), 24);
   const { runner, daily } = setup({ now: () => instant, browser: fakeBrowser({ steps: [ready(["a"])] }) });
-  const { task } = await runToEnd(runner, { ...COMMAND, maxPages: 1, budgetDate: "2026-10-25" });
+  const { task } = await runToEnd(runner, { ...COMMAND, maxPages: 1, pageAllowance: 1, budgetDate: "2026-10-25" });
   assert.equal(task.pagesLoaded, 1);
   assert.equal(task.finishReason, "MAX_PAGES");
   assert.equal(await daily.get(`${collectRunner.DAILY_PREFIX}2026-10-25`), 1);
@@ -138,7 +145,7 @@ test("detail verification reads a real posting and keeps it distinct from list s
   } });
   const { runner, daily } = setup({ browser });
   const { task } = await runToEnd(runner, { taskId: "detail_1", mode: "detail",
-    jobId: 17, sourceJobId: "abc123", sourceUrl });
+    jobId: 17, sourceJobId: "abc123", sourceUrl, pageAllowance: 1, budgetDate: "2026-10-22" });
   assert.equal(task.status, "completed");
   assert.equal(task.finishReason, "DETAIL_READ");
   assert.equal(task.jobs[0].sourceJobId, "abc123");
@@ -159,11 +166,11 @@ test("back-to-back verifications are spaced like page turns and reuse one detail
     ...job(["abc123", "def456"][tabId - 101]), description: "真实详情页的岗位职责与任职要求".repeat(6),
   } });
   const { runner, delays } = setup({ browser });
-  const first = await runToEnd(runner, { taskId: "detail_a", mode: "detail", jobId: 1, sourceJobId: "abc123", sourceUrl: urls[0] });
+  const first = await runToEnd(runner, { taskId: "detail_a", mode: "detail", jobId: 1, sourceJobId: "abc123", sourceUrl: urls[0], pageAllowance: 1, budgetDate: "2026-10-22" });
   assert.equal(first.task.finishReason, "DETAIL_READ");
   assert.deepEqual(delays, [], "the first verification does not wait");
   assert.deepEqual(closed, []);
-  const second = await runToEnd(runner, { taskId: "detail_b", mode: "detail", jobId: 2, sourceJobId: "def456", sourceUrl: urls[1] });
+  const second = await runToEnd(runner, { taskId: "detail_b", mode: "detail", jobId: 2, sourceJobId: "def456", sourceUrl: urls[1], pageAllowance: 1, budgetDate: "2026-10-22" });
   assert.equal(second.task.finishReason, "DETAIL_READ");
   assert.deepEqual(delays, [search.pageDelayMs(() => 0.5)], "the second verification waits one page delay");
   assert.ok(second.events.some((event) => event.type === "progress" && event.phase === "waiting"));
@@ -176,7 +183,7 @@ test("detail verification refuses a short or mismatched posting", async () => {
   browser.readDetail = async () => ({ job: { ...job("other"), description: "摘要" } });
   const { runner } = setup({ browser });
   const { task } = await runToEnd(runner, { taskId: "detail_2", mode: "detail",
-    jobId: 17, sourceJobId: "abc123", sourceUrl });
+    jobId: 17, sourceJobId: "abc123", sourceUrl, pageAllowance: 1, budgetDate: "2026-10-22" });
   assert.equal(task.status, "stopped");
   assert.equal(task.stopReason, "DETAIL_UNAVAILABLE");
   assert.deepEqual(task.jobs, []);
@@ -188,7 +195,7 @@ test("a blocked detail page is never treated as a complete JD", async () => {
   browser.readDetail = async () => ({ blocked: "CAPTCHA" });
   const { runner } = setup({ browser });
   const { task } = await runToEnd(runner, { taskId: "detail_captcha", mode: "detail",
-    jobId: 17, sourceJobId: "abc123", sourceUrl });
+    jobId: 17, sourceJobId: "abc123", sourceUrl, pageAllowance: 1, budgetDate: "2026-10-22" });
   assert.equal(task.stopReason, "CAPTCHA");
   assert.deepEqual(task.jobs, []);
 });
@@ -225,7 +232,7 @@ test("a captcha on a later page stops at once, keeps earlier jobs and does not r
 test("the experience condition reaches the opened URL and is echoed in the result", async () => {
   const browser = fakeBrowser({ steps: [ready(["a"])] });
   const { runner } = setup({ browser });
-  const { task } = await runToEnd(runner, { ...COMMAND, keyword: "", experience: "在校生", maxPages: 1 });
+  const { task } = await runToEnd(runner, { ...COMMAND, keyword: "", experience: "在校生", maxPages: 1, pageAllowance: 1 });
   const url = new URL(browser.calls.find(([name]) => name === "open")[1]);
   assert.equal(url.searchParams.get("experience"), "108");
   assert.equal(url.searchParams.get("city"), "101280600");
@@ -347,7 +354,7 @@ test("after a worker restart, the interrupted task reports WORKER_RESTARTED with
   assert.equal(task.pagesRead, 1);
   assert.deepEqual(task.jobs.map((item) => item.sourceJobId), ["a", "b"]);
   // The stale task no longer blocks new work.
-  const next = await second.runner.start({ ...COMMAND, taskId: "call_2", maxPages: 1 });
+  const next = await second.runner.start({ ...COMMAND, taskId: "call_2", maxPages: 1, pageAllowance: 1 });
   assert.equal(next.ok, true);
 });
 
@@ -363,7 +370,7 @@ test("status alone closes out a stale task, even if recovery has not run yet", a
 
 test("the API hook is armed before the tab opens and removed when the task ends, however it ends", async () => {
   const finished = setup({ browser: fakeBrowser({ steps: [ready(["a"])] }) });
-  await runToEnd(finished.runner, { ...COMMAND, maxPages: 1 });
+  await runToEnd(finished.runner, { ...COMMAND, maxPages: 1, pageAllowance: 1 });
   const names = finished.browser.calls.map(([name]) => name);
   assert.ok(names.indexOf("arm") < names.indexOf("open"));
   assert.equal(names.at(-1), "disarm");
@@ -377,7 +384,7 @@ test("a failing hook registration does not stop collection", async () => {
   const browser = fakeBrowser({ steps: [ready(["a"])] });
   browser.armApiCapture = async () => { throw new Error("registerContentScripts failed"); };
   const { runner } = setup({ browser });
-  const { task } = await runToEnd(runner, { ...COMMAND, maxPages: 1 });
+  const { task } = await runToEnd(runner, { ...COMMAND, maxPages: 1, pageAllowance: 1 });
   assert.equal(task.status, "completed");
 });
 
@@ -388,7 +395,7 @@ test("each job keeps its capture source and the task counts both", async () => {
     { ...job("c"), captureSource: "dom" },
   ], skippedWithoutId: 0 };
   const { runner } = setup({ browser: fakeBrowser({ steps: [mixed] }) });
-  const { task } = await runToEnd(runner, { ...COMMAND, maxPages: 1 });
+  const { task } = await runToEnd(runner, { ...COMMAND, maxPages: 1, pageAllowance: 1 });
   assert.deepEqual(task.jobs.map((item) => item.captureSource), ["api", "api", "dom"]);
   assert.deepEqual(task.sources, { api: 2, dom: 1 });
 });
@@ -440,7 +447,7 @@ test("the budget is per Shanghai day and survives a new worker; earlier days are
   assert.equal(await daily.get("unrelated"), 1);
 
   const nextDay = setup({ daily, now: () => Date.parse("2026-10-23T04:00:00Z"), browser: fakeBrowser({ steps: [ready(["a"])] }) });
-  assert.equal((await nextDay.runner.start({ ...COMMAND, maxPages: 1 })).ok, true);
+  assert.equal((await nextDay.runner.start({ ...COMMAND, maxPages: 1, pageAllowance: 1, budgetDate: "2026-10-23" })).ok, true);
 });
 
 test("cancelling during the pause does not spend another page", async () => {
@@ -515,7 +522,7 @@ test("however a task ends, its last event is the one result", async () => {
     ["DETAIL_READ", () => {
       const browser = fakeBrowser({ loadedUrl: sourceUrl });
       browser.readDetail = async () => ({ job: { ...job("abc123"), description: "岗位职责与任职要求".repeat(10) } });
-      return { browser, command: { taskId: "detail_1", mode: "detail", jobId: 17, sourceJobId: "abc123", sourceUrl } };
+      return { browser, command: { taskId: "detail_1", mode: "detail", jobId: 17, sourceJobId: "abc123", sourceUrl, pageAllowance: 1, budgetDate: "2026-10-22" } };
     }],
     ["CAPTCHA", () => ({ browser: fakeBrowser({ steps: [ready(["a"]), { state: { kind: "blocked", code: "CAPTCHA" }, jobs: [] }] }) })],
     ["PERMISSION_REQUIRED", () => ({ browser: fakeBrowser({ permission: false }) })],
@@ -628,6 +635,7 @@ test("valid collectTicket proceeds normally for search and detail without leakin
   const started = await runner.start({
     ...COMMAND,
     maxPages: 1,
+    pageAllowance: 1,
     collectTicket: "  ticket-search-1  ",
     origin: "http://localhost:3000",
   });
@@ -659,6 +667,8 @@ test("valid collectTicket proceeds normally for search and detail without leakin
     jobId: 17,
     sourceJobId: "abc123",
     sourceUrl,
+    pageAllowance: 1,
+    budgetDate: "2026-10-22",
     collectTicket: "ticket-detail-1",
     origin: "http://127.0.0.1:3000",
   });
@@ -688,9 +698,9 @@ test("pre-verification checks do not consume a ticket when busy, daily-limited, 
     browser: fakeBrowser({ steps: [ready(["a"])] }),
     sleep: () => new Promise(() => {}),
   });
-  const first = await reconnect.runner.start({ ...COMMAND, maxPages: 1, collectTicket: "ticket-2" });
+  const first = await reconnect.runner.start({ ...COMMAND, maxPages: 1, pageAllowance: 1, collectTicket: "ticket-2" });
   assert.equal(first.ok, true);
-  const second = await reconnect.runner.start({ ...COMMAND, maxPages: 1, collectTicket: "ticket-2" });
+  const second = await reconnect.runner.start({ ...COMMAND, maxPages: 1, pageAllowance: 1, collectTicket: "ticket-2" });
   assert.equal(second.ok, true);
   assert.equal(reconnect.verifyCalls.length, 1);
 });
@@ -720,7 +730,7 @@ test("cancelling while a detail page is taken from the budget opens nothing", as
   const sourceUrl = "https://www.zhipin.com/job_detail/abc123.html";
   const browser = fakeBrowser({ loadedUrl: sourceUrl });
   const { runner } = setup({ daily, browser });
-  const command = { taskId: "detail_1", mode: "detail", jobId: 17, sourceJobId: "abc123", sourceUrl };
+  const command = { taskId: "detail_1", mode: "detail", jobId: 17, sourceJobId: "abc123", sourceUrl, pageAllowance: 1, budgetDate: "2026-10-22" };
   await runner.start(command);
   await waitUntil(() => held.release);
   await runner.cancel(command.taskId);
@@ -729,4 +739,154 @@ test("cancelling while a detail page is taken from the budget opens nothing", as
 
   assert.equal((await runner.status(command.taskId)).stopReason, "USER_CANCELLED");
   assert.equal(browser.calls.some(([name]) => name === "open"), false);
+});
+
+test("missing or invalid budgetDate or pageAllowance is rejected with INVALID_COMMAND", async () => {
+  const sourceUrl = "https://www.zhipin.com/job_detail/abc123.html";
+  const detail = {
+    taskId: "detail_invalid",
+    mode: "detail",
+    jobId: 17,
+    sourceJobId: "abc123",
+    sourceUrl,
+    pageAllowance: 1,
+    budgetDate: "2026-10-22",
+  };
+  const { pageAllowance: _pa, ...withoutPageAllowance } = COMMAND;
+  const { budgetDate: _bd, ...withoutBudgetDate } = COMMAND;
+  const { pageAllowance: _dpa, ...detailWithoutAllowance } = detail;
+  const { budgetDate: _dbd, ...detailWithoutBudget } = detail;
+
+  for (const badCommand of [
+    withoutPageAllowance,
+    withoutBudgetDate,
+    { ...COMMAND, pageAllowance: 0 },
+    { ...COMMAND, pageAllowance: COMMAND.maxPages + 1 },
+    { ...COMMAND, budgetDate: "2026-02-29" },
+    { ...COMMAND, budgetDate: "bad-date" },
+    detailWithoutAllowance,
+    detailWithoutBudget,
+    { ...detail, pageAllowance: 2 },
+    { ...detail, budgetDate: "2026-02-29" },
+  ]) {
+    const { runner, storage, daily, browser } = setup();
+    const res = await runner.start(badCommand);
+    assert.equal(res.ok, false, JSON.stringify(badCommand));
+    assert.equal(res.code, "INVALID_COMMAND", JSON.stringify(badCommand));
+    assert.equal(storage.data.size, 0);
+    assert.equal(daily.data.size, 0);
+    assert.equal(browser.calls.length, 0);
+  }
+});
+
+test("cancelling a finished or stale task cleans up its id from the cancelled set", async () => {
+  let clock = Date.parse("2026-10-22T04:00:00Z");
+  const storage = memoryStorage();
+  const daily = memoryStorage();
+
+  // 1. Run a task to completion, then cancel it.
+  const firstRun = setup({
+    storage,
+    daily,
+    now: () => clock,
+    browser: fakeBrowser({ steps: [ready(["a"]), ready(["b"]), ready(["c"])] }),
+  });
+  const finished = await runToEnd(firstRun.runner, { ...COMMAND, taskId: "done_1", maxPages: 1, pageAllowance: 1 });
+  assert.equal(finished.task.status, "completed");
+  assert.equal((await firstRun.runner.cancel("done_1")).status, "completed");
+
+  // 2. Run a task that stops early, then cancel it.
+  let permission = false;
+  const stoppedBrowser = fakeBrowser({ steps: [ready(["a"])] });
+  stoppedBrowser.hasBossPermission = async () => permission;
+  const stoppedRun = setup({
+    storage,
+    daily,
+    now: () => clock,
+    browser: stoppedBrowser,
+  });
+  const stopped = await runToEnd(stoppedRun.runner, { ...COMMAND, taskId: "stopped_1", maxPages: 1, pageAllowance: 1 });
+  assert.equal(stopped.task.status, "stopped");
+  assert.equal((await stoppedRun.runner.cancel("stopped_1")).status, "stopped");
+
+  // 3. Seed a stale task from a dead worker and cancel it (status closes it as WORKER_RESTARTED).
+  await storage.set(`${collectRunner.KEY_PREFIX}stale_1`, {
+    taskId: "stale_1", status: "running", jobs: [], pagesRead: 0, epoch: "gone-worker", updatedAt: clock,
+  });
+  assert.equal((await firstRun.runner.cancel("stale_1")).stopReason, "WORKER_RESTARTED");
+
+  // Advance past retention so recoverStaleTasks removes the finished records from storage.
+  clock += 3 * 60 * 60 * 1000;
+  await firstRun.runner.recoverStaleTasks();
+  for (const taskId of ["done_1", "stopped_1", "stale_1"]) {
+    assert.equal(storage.data.has(`${collectRunner.KEY_PREFIX}${taskId}`), false, taskId);
+  }
+
+  // Reusing the same task IDs on the exact same runner instances must NOT spuriously trigger USER_CANCELLED.
+  const reused1 = await runToEnd(firstRun.runner, { ...COMMAND, taskId: "done_1", maxPages: 1, pageAllowance: 1 });
+  assert.equal(reused1.task.status, "completed");
+  assert.equal(reused1.task.finishReason, "MAX_PAGES");
+
+  permission = true;
+  const reused2 = await runToEnd(stoppedRun.runner, { ...COMMAND, taskId: "stopped_1", maxPages: 1, pageAllowance: 1 });
+  assert.equal(reused2.task.status, "completed");
+  assert.equal(reused2.task.finishReason, "MAX_PAGES");
+
+  const reused3 = await runToEnd(firstRun.runner, { ...COMMAND, taskId: "stale_1", maxPages: 1, pageAllowance: 1 });
+  assert.equal(reused3.task.status, "completed");
+  assert.equal(reused3.task.finishReason, "MAX_PAGES");
+});
+
+test("flooding cancel with unknown IDs is bounded while preserving in-flight and queued cancellation", async () => {
+  // 1. In-flight task cancellation survives hundreds of unknown cancel calls.
+  let releasePermission;
+  const browser = fakeBrowser({ steps: [ready(["a"])] });
+  browser.hasBossPermission = () => new Promise((resolve) => { releasePermission = () => resolve(true); });
+  const { runner } = setup({ browser });
+  await runner.start({ ...COMMAND, taskId: "active_1", maxPages: 1, pageAllowance: 1 });
+  await waitUntil(() => releasePermission);
+  for (let i = 0; i < 150; i += 1) {
+    await runner.cancel(`ghost_before_${i}`);
+  }
+  await runner.cancel("active_1");
+  for (let i = 0; i < 150; i += 1) {
+    await runner.cancel(`ghost_after_${i}`);
+  }
+  releasePermission();
+  await runner.whenSettled("active_1");
+  assert.equal((await runner.status("active_1")).stopReason, "USER_CANCELLED");
+
+  // 2. Queued/starting task cancellation (while verifyTicket is pending) also survives noisy cancels.
+  let releaseTicket;
+  const ticketSetup = setupWithTicket({
+    browser: fakeBrowser({ steps: [ready(["a"])] }),
+    verifyTicket: () => new Promise((resolve) => { releaseTicket = () => resolve(true); }),
+  });
+  const startPromise = ticketSetup.runner.start({
+    ...COMMAND,
+    taskId: "queued_1",
+    maxPages: 1,
+    pageAllowance: 1,
+    collectTicket: "t-queued",
+  });
+  await waitUntil(() => releaseTicket);
+  await ticketSetup.runner.cancel("queued_1");
+  for (let i = 0; i < 150; i += 1) {
+    await ticketSetup.runner.cancel(`noise_${i}`);
+  }
+  releaseTicket();
+  const started = await startPromise;
+  assert.equal(started.ok, true);
+  await ticketSetup.runner.whenSettled("queued_1");
+  assert.equal((await ticketSetup.runner.status("queued_1")).stopReason, "USER_CANCELLED");
+
+  // 3. Unknown task IDs do not accumulate unboundedly: an old unknown cancel is evicted once capacity is exceeded.
+  const bounded = setup({ browser: fakeBrowser({ steps: [ready(["a"])] }) });
+  await bounded.runner.cancel("old_ghost_task");
+  for (let i = 0; i < 100; i += 1) {
+    await bounded.runner.cancel(`evict_${i}`);
+  }
+  const { task } = await runToEnd(bounded.runner, { ...COMMAND, taskId: "old_ghost_task", maxPages: 1, pageAllowance: 1 });
+  assert.equal(task.status, "completed");
+  assert.equal(task.finishReason, "MAX_PAGES");
 });

@@ -238,14 +238,15 @@ class CollectBossJobsToolTests {
         }
 
         @Override
-        public Start start(CollectRequest request) {
+        public Start start(CollectRequest request, com.arthur.jdragresume.collect.CollectionSession session) {
             started.add(request);
             return finishesHere != null ? new Collected(finishesHere)
                     : new Delegated("browser-extension", "collectBossJobs", Map.of("keyword", request.keyword()));
         }
 
         @Override
-        public CollectionResult complete(CollectRequest request, JsonNode report) {
+        public CollectionResult complete(CollectRequest request, JsonNode report,
+                                         com.arthur.jdragresume.collect.CollectionSession session) {
             completions++;
             return result;
         }

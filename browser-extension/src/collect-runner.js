@@ -23,6 +23,7 @@
   const RETENTION_MS = 2 * 60 * 60 * 1000;
   /** When the last detail page was opened, so back-to-back verifications are spaced like page turns. */
   const DETAIL_LAST_OPENED_KEY = "collect-detail-last-opened";
+  const MAX_PENDING_CANCELS = 64;
 
   const { STOP_MESSAGES } = messages;
 
@@ -60,12 +61,41 @@
     }
     const listeners = new Map();
     const cancelled = new Set();
+    const starting = new Map();
     const running = new Map();
     // Starts are serialized so two pages cannot both pass the "nothing else is running" check.
     let startQueue = Promise.resolve();
 
+    function rememberCancelled(taskId) {
+      if (cancelled.has(taskId)) cancelled.delete(taskId);
+      cancelled.add(taskId);
+      if (cancelled.size <= MAX_PENDING_CANCELS) return;
+      for (const candidate of cancelled) {
+        if (cancelled.size <= MAX_PENDING_CANCELS) break;
+        if (!running.has(candidate) && !starting.has(candidate)) {
+          cancelled.delete(candidate);
+        }
+      }
+    }
+
     function start(rawCommand) {
-      const result = startQueue.then(() => startNow(rawCommand));
+      const taskId = typeof rawCommand?.taskId === "string" ? rawCommand.taskId : "";
+      if (taskId) starting.set(taskId, (starting.get(taskId) || 0) + 1);
+      const result = startQueue.then(async () => {
+        try {
+          return await startNow(rawCommand);
+        } finally {
+          if (taskId) {
+            const count = (starting.get(taskId) || 1) - 1;
+            if (count <= 0) {
+              starting.delete(taskId);
+              if (!running.has(taskId)) cancelled.delete(taskId);
+            } else {
+              starting.set(taskId, count);
+            }
+          }
+        }
+      });
       startQueue = result.catch(() => undefined);
       return result;
     }
@@ -83,7 +113,7 @@
       const existing = await status(command.taskId);
       // Starting is idempotent: a page that reconnects with the same id gets the same task back.
       if (existing) return { ok: true, task: existing };
-      if (command.budgetDate && command.budgetDate !== today()) {
+      if (command.budgetDate !== today()) {
         return { ok: false, code: "DAILY_LIMIT", error: "本次页数额度已跨日，请重新发起采集" };
       }
       for (const other of await allTasks()) {
@@ -121,7 +151,7 @@
         returnUrl: rawCommand.returnUrl,
         pageLog: [],
         pagesLoaded: 0,
-        pageAllowance: command.pageAllowance ?? command.maxPages ?? 1,
+        pageAllowance: command.pageAllowance,
         budgetDate: command.budgetDate,
         pagesRead: 0,
         jobs: [],
@@ -151,8 +181,13 @@
     }
 
     async function cancel(taskId) {
-      cancelled.add(taskId);
-      return status(taskId);
+      if (typeof taskId !== "string" || !taskId) return null;
+      rememberCancelled(taskId);
+      const task = await status(taskId);
+      if (task && task.status !== "running" && !running.has(taskId) && !starting.has(taskId)) {
+        cancelled.delete(taskId);
+      }
+      return task;
     }
 
     /**
@@ -175,6 +210,9 @@
       for (const state of await allTasks()) {
         if (now() - state.updatedAt > RETENTION_MS && state.status !== "running") {
           await storage.remove(KEY_PREFIX + state.taskId);
+          if (!running.has(state.taskId) && !starting.has(state.taskId)) {
+            cancelled.delete(state.taskId);
+          }
         } else if (state.status === "running" && state.epoch !== epoch) {
           await stopStale(state);
         }
@@ -304,8 +342,8 @@
 
     /** Takes one page from today's budget; false when it is spent. */
     async function takeDailyPage(state) {
-      if (state.pagesLoaded >= state.pageAllowance) return false;
-      if (state.budgetDate && state.budgetDate !== today()) return false;
+      if (!Number.isInteger(state.pageAllowance) || state.pageAllowance < 1 || state.pagesLoaded >= state.pageAllowance) return false;
+      if (typeof state.budgetDate !== "string" || state.budgetDate !== today()) return false;
       const used = await dailyPagesUsed();
       if (used >= search.LIMITS.maxPagesPerDay) {
         state.dailyPagesLeft = 0;
