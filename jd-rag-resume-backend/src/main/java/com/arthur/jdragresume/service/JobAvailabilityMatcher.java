@@ -18,11 +18,22 @@ public final class JobAvailabilityMatcher {
     private static final java.util.Map<String, Integer> LISTING_DEGREES =
             java.util.Map.of("大专", 1, "本科", 2, "硕士", 3, "博士", 4);
     private static final Pattern LISTING_YEARS = Pattern.compile("(\\d{1,2})(?:-\\d{1,2}年|年以上)");
+    /**
+     * 每周[至少/需…][到岗/实习/出勤/工作…][：]N[-M]天, or N天/周. Real BOSS JDs put a verb between the
+     * modifier and the number; a range keeps its lower bound because that is the floor.
+     */
     private static final Pattern DAYS = Pattern.compile(
-            "(?:每周|一周|周)\\s*(?:至少|不少于|不低于|需|须|可|能|到岗)?\\s*([1-7])\\s*(?:天|日)");
-    /** Same shape as {@link #DAYS}, plus Chinese numerals that the strict pattern leaves unparsed. */
+            "(?:每周|一周|周)\\s*(?:至少|不少于|不低于|需要|需|须|要求|可|能)?\\s*"
+                    + "(?:到岗|出勤|实习|工作|上班|在岗)?\\s*[:：]?\\s*([1-7])\\s*(?:[-~～至到]\\s*[1-7]\\s*)?(?:天|日)"
+                    + "|(?<!\\d)([1-7])\\s*(?:[-~～至到]\\s*[1-7]\\s*)?(?:天|日)\\s*[/／]\\s*周");
+    /**
+     * Safety net for {@link #DAYS}: any 每周…N天 wording it cannot parse becomes UNKNOWN instead of
+     * NOT_MENTIONED, because NOT_MENTIONED counts as met and would let a real floor slip through.
+     */
     private static final Pattern DAYS_MENTION = Pattern.compile(
-            "(?:每周|一周|周)\\s*(?:至少|不少于|不低于|需|须|可|能|到岗)?\\s*(?:[1-7]|[一二三四五六七])\\s*(?:天|日)");
+            "(?:每周|一周)[^。；;，,\\n\\d]{0,6}(?:\\d|[一二两三四五六七])\\s*(?:天|日)"
+                    + "|周\\s*(?:到岗|出勤|实习|工作|上班)?\\s*(?:[1-7]|[一二两三四五六七])\\s*(?:天|日)"
+                    + "|(?<!\\d)(?:[1-7]|[一二两三四五六七])\\s*(?:天|日)\\s*[/／]\\s*周");
     /**
      * Preferred-only duration, e.g. {@code 实习 6 个月以上优先}. The hard pattern requires
      * 至少/不少于/…, so this only supplies a number after a clause has already been marked 优先.
@@ -258,7 +269,7 @@ public final class JobAvailabilityMatcher {
             boolean preference = sentence.contains("优先");
             List<Integer> found = new ArrayList<>();
             Matcher matcher = requirement.matcher(sentence);
-            while (matcher.find()) found.add(Integer.parseInt(matcher.group(1)));
+            while (matcher.find()) found.add(Integer.parseInt(firstCaptured(matcher)));
             if (preference && found.isEmpty()) {
                 Matcher loose = preferredNumber.matcher(sentence);
                 while (loose.find()) {
