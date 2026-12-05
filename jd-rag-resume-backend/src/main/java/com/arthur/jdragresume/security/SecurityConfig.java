@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -52,6 +53,8 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/actuator/health/**"
                         ).permitAll()
+                        // Authenticated by its one-time high-entropy capability ticket; BFF strips user cookies/auth headers.
+                        .requestMatchers(HttpMethod.POST, "/api/browser-extension/collect-tickets/verify").permitAll()
                         // Scrapes present the operator's token; a user's JWT does not open the endpoint.
                         .requestMatchers(request -> request.getRequestURI().startsWith("/actuator/prometheus")
                                 && scrape.matches(request)).permitAll()

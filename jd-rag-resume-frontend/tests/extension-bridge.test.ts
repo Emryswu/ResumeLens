@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
 
 import {
   EXTENSION_BRIDGE_CHANNEL,
   dispatchExtensionBridgeRequest,
+  installExtensionBridge,
+  isExtensionBridgeHandshake,
   isExtensionBridgeRequest,
+  isValidBridgeNonce,
   type ExtensionBridgeRequest,
 } from "../app/extension-bridge-core.ts";
 
@@ -169,4 +176,305 @@ test("rejects malformed source identities before an API call", async () => {
     ),
     /sourcePlatform/,
   );
+});
+
+function createFakeBridgeWindow(origin = "http://localhost:3000") {
+  const listeners = new Set<(event: MessageEvent) => void>();
+  const posted: Array<{ message: unknown; targetOrigin: string }> = [];
+  const target = {
+    location: { origin },
+    postMessage(message: unknown, targetOrigin: string) {
+      posted.push({ message, targetOrigin });
+    },
+    addEventListener(_type: "message", listener: (event: MessageEvent) => void) {
+      listeners.add(listener);
+    },
+    removeEventListener(_type: "message", listener: (event: MessageEvent) => void) {
+      listeners.delete(listener);
+    },
+  };
+  const dispatchWindowMessage = (
+    data: unknown,
+    options: { source?: unknown; origin?: string; ports?: MessagePort[] } = {},
+  ) => {
+    const event = {
+      source: "source" in options ? options.source : target,
+      origin: options.origin ?? origin,
+      data,
+      ports: options.ports ?? [],
+    } as unknown as MessageEvent;
+    for (const listener of [...listeners]) {
+      listener(event);
+    }
+  };
+  return { target, posted, listeners, dispatchWindowMessage };
+}
+
+function nextPortMessage(port: MessagePort): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    const handler = (event: MessageEvent) => {
+      port.removeEventListener("message", handler);
+      resolve(event.data as Record<string, unknown>);
+    };
+    port.addEventListener("message", handler);
+    port.start();
+  });
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+test("validates bridge handshake nonces and announces bridge-ready on install", () => {
+  assert.equal(isValidBridgeNonce("a".repeat(15)), false);
+  assert.equal(isValidBridgeNonce(" ".repeat(20)), false);
+  assert.equal(isValidBridgeNonce(` ${"a".repeat(16)} `), false);
+  assert.equal(isValidBridgeNonce("a".repeat(129)), false);
+  assert.equal(isValidBridgeNonce("a".repeat(16)), true);
+  assert.equal(isExtensionBridgeHandshake({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "handshake",
+    nonce: "valid-nonce-123456",
+  }), true);
+
+  const win = createFakeBridgeWindow();
+  const cleanup = installExtensionBridge(win.target, (async () => ({})) as never);
+  assert.deepEqual(win.posted, [{
+    message: { channel: EXTENSION_BRIDGE_CHANNEL, direction: "bridge-ready" },
+    targetOrigin: "http://localhost:3000",
+  }]);
+  cleanup();
+  assert.equal(win.listeners.size, 0);
+});
+
+test("ignores forged window.postMessage requests before and after handshake without calling apiRequest", async () => {
+  const win = createFakeBridgeWindow();
+  const apiCalls: string[] = [];
+  const cleanup = installExtensionBridge(win.target, (async (path: string) => {
+    apiCalls.push(path);
+    return {};
+  }) as never);
+
+  // Forged direct window.postMessage before handshake
+  win.dispatchWindowMessage(request("analyze", { resumeId: 1, job: { title: "Evil" } }));
+  await settle();
+  assert.equal(apiCalls.length, 0);
+
+  // Complete legitimate handshake
+  const channel = new MessageChannel();
+  const nonce = "nonce-secret-12345678";
+  const ackPromise = nextPortMessage(channel.port1);
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce },
+    { ports: [channel.port2] },
+  );
+  assert.deepEqual(await ackPromise, {
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "handshake-ack",
+    nonce,
+  });
+
+  // Forged direct window.postMessage after handshake must still be ignored
+  win.dispatchWindowMessage(request("analyze", { resumeId: 1, job: { title: "Evil" } }));
+  await settle();
+  assert.equal(apiCalls.length, 0);
+
+  channel.port1.close();
+  cleanup();
+});
+
+test("MessagePort rejects missing or wrong nonce and dispatches valid requests with matching nonce", async () => {
+  const win = createFakeBridgeWindow();
+  const apiCalls: Array<{ path: string; init?: RequestInit }> = [];
+  const cleanup = installExtensionBridge(win.target, (async (path: string, init?: RequestInit) => {
+    apiCalls.push({ path, init });
+    if (path.startsWith("/api/resumes")) return { content: [{ id: 7, title: "简历", candidateName: "Arthur" }] };
+    if (path.startsWith("/api/job-descriptions/source")) return { found: false, job: null };
+    return {
+      job: { id: 9, title: "Java 后端" },
+      analysis: { id: 12, resumeId: 7, jobDescriptionId: 9, status: "COMPLETED" },
+      existingJob: false,
+      contentChanged: false,
+      reusedAnalysis: false,
+    };
+  }) as never);
+
+  const channel = new MessageChannel();
+  const nonce = "nonce-matched-123456";
+  const ackPromise = nextPortMessage(channel.port1);
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce },
+    { ports: [channel.port2] },
+  );
+  await ackPromise;
+
+  // Missing nonce or wrong nonce on locked port is ignored
+  channel.port1.postMessage({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "request",
+    requestId: "bad-1",
+    action: "analyze",
+    payload: { resumeId: 7, job: {} },
+  });
+  channel.port1.postMessage({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "request",
+    nonce: "wrong-nonce-123456",
+    requestId: "bad-2",
+    action: "analyze",
+    payload: { resumeId: 7, job: {} },
+  });
+  await settle();
+  assert.equal(apiCalls.length, 0);
+
+  // Matching nonce dispatches prepare and returns response over port
+  const prepareRespPromise = nextPortMessage(channel.port1);
+  channel.port1.postMessage({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "request",
+    nonce,
+    requestId: "ok-1",
+    action: "prepare",
+    payload: { sourcePlatform: "BOSS", sourceJobId: "job-1" },
+  });
+  const prepareResp = await prepareRespPromise;
+  assert.equal(prepareResp.direction, "response");
+  assert.equal(prepareResp.requestId, "ok-1");
+  assert.equal(prepareResp.ok, true);
+  assert.deepEqual(prepareResp.result, {
+    resumes: [{ id: 7, title: "简历", candidateName: "Arthur" }],
+    existingJob: null,
+  });
+
+  // Matching nonce dispatches analyze and returns response over port
+  const analyzeRespPromise = nextPortMessage(channel.port1);
+  channel.port1.postMessage({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "request",
+    nonce,
+    requestId: "ok-2",
+    action: "analyze",
+    payload: { resumeId: 7, forceReanalyze: false, job: { title: "Java 后端" } },
+  });
+  const analyzeResp = await analyzeRespPromise;
+  assert.equal(analyzeResp.ok, true);
+  assert.equal(apiCalls.some((call) => call.path === "/api/browser-extension/analyze"), true);
+
+  channel.port1.close();
+  cleanup();
+});
+
+test("ignores invalid handshakes and locks after the first valid handshake", async () => {
+  const win = createFakeBridgeWindow();
+  const apiCalls: string[] = [];
+  const cleanup = installExtensionBridge(win.target, (async (path: string) => {
+    apiCalls.push(path);
+    return { content: [] };
+  }) as never);
+
+  // Handshake without port or from foreign origin/source does not lock the bridge
+  const foreignChannel = new MessageChannel();
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce: "foreign-nonce-12345" },
+    { origin: "https://evil.example", ports: [foreignChannel.port2] },
+  );
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce: "no-port-nonce-12345" },
+    { ports: [] },
+  );
+  foreignChannel.port1.close();
+
+  // First valid handshake locks to channel1
+  const channel1 = new MessageChannel();
+  const nonce1 = "first-locked-nonce-1";
+  const ack1 = nextPortMessage(channel1.port1);
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce: nonce1 },
+    { ports: [channel1.port2] },
+  );
+  assert.equal((await ack1).nonce, nonce1);
+
+  // Second handshake attempt after lock must be completely ignored
+  const channel2 = new MessageChannel();
+  const nonce2 = "second-hijack-nonce";
+  let secondAckReceived = false;
+  channel2.port1.addEventListener("message", () => { secondAckReceived = true; });
+  channel2.port1.start();
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce: nonce2 },
+    { ports: [channel2.port2] },
+  );
+  channel2.port1.postMessage({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "request",
+    nonce: nonce2,
+    requestId: "hijack-1",
+    action: "analyze",
+    payload: { resumeId: 1, job: {} },
+  });
+  await settle();
+  assert.equal(secondAckReceived, false);
+  assert.equal(apiCalls.length, 0);
+
+  channel1.port1.close();
+  channel2.port1.close();
+  cleanup();
+});
+
+test("extension-bridge.ts wires installResumeLensExtensionBridge cleanly with apiRequest", async () => {
+  const require = createRequire(import.meta.url);
+  const coreModule = await import("../app/extension-bridge-core.ts");
+  const source = readFileSync(new URL("../app/extension-bridge.ts", import.meta.url), "utf8");
+  const code = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const apiCalls: string[] = [];
+  const exports: Record<string, unknown> = {};
+  vm.runInNewContext(code, {
+    exports,
+    require(id: string) {
+      if (id === "./lib/api") {
+        return {
+          apiRequest: async (path: string) => {
+            apiCalls.push(path);
+            return { id: 42, status: "COMPLETED" };
+          },
+        };
+      }
+      if (id === "./extension-bridge-core") return coreModule;
+      return require(id);
+    },
+  });
+
+  const win = createFakeBridgeWindow();
+  const install = exports.installResumeLensExtensionBridge as (target: unknown) => () => void;
+  const cleanup = install(win.target);
+
+  win.dispatchWindowMessage(request("getAnalysis", { id: 42 }));
+  await settle();
+  assert.equal(apiCalls.length, 0);
+
+  const channel = new MessageChannel();
+  const nonce = "wrapped-bridge-nonce";
+  const ack = nextPortMessage(channel.port1);
+  win.dispatchWindowMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "handshake", nonce },
+    { ports: [channel.port2] },
+  );
+  assert.equal((await ack).nonce, nonce);
+
+  const respPromise = nextPortMessage(channel.port1);
+  channel.port1.postMessage({
+    channel: EXTENSION_BRIDGE_CHANNEL,
+    direction: "request",
+    nonce,
+    requestId: "req-42",
+    action: "getAnalysis",
+    payload: { id: 42 },
+  });
+  const resp = await respPromise;
+  assert.equal(resp.ok, true);
+  assert.deepEqual(apiCalls, ["/api/analysis-histories/42"]);
+
+  channel.port1.close();
+  cleanup();
 });

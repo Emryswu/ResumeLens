@@ -223,3 +223,72 @@ test("rewrites and preserves multiple set-cookie headers via getSetCookie", asyn
     globalThis.fetch = originalFetch;
   }
 });
+
+test("cross-site POST to collect-tickets/verify is forwarded with cookie and authorization stripped", async () => {
+  for (const site of ["cross-site", "same-site"]) {
+    const { response, forwarded } = await proxyThrough(
+      POST,
+      "POST",
+      {
+        cookie: "jd-rag-refresh=victim",
+        authorization: "Bearer victim-secret-token",
+        "content-type": "application/json",
+        "sec-fetch-site": site,
+        origin: "chrome-extension://abcdefghijklmnop",
+      },
+      ["api", "browser-extension", "collect-tickets", "verify"],
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(forwarded.length, 1);
+    assert.equal(forwarded[0].get("cookie"), null);
+    assert.equal(forwarded[0].get("authorization"), null);
+    assert.equal(forwarded[0].get("content-type"), "application/json");
+  }
+});
+
+test("cross-site protection remains enforced for non-POST methods on verify and all other POST routes", async () => {
+  const otherRoute = await proxyThrough(
+    POST,
+    "POST",
+    {
+      cookie: "jd-rag-refresh=victim",
+      "sec-fetch-site": "cross-site",
+      origin: "https://evil.example.com",
+    },
+    ["api", "browser-extension", "analyze"],
+  );
+  assert.equal(otherRoute.response.status, 403);
+  assert.equal((await otherRoute.response.json()).code, "CROSS_SITE_REQUEST_BLOCKED");
+  assert.equal(otherRoute.forwarded.length, 0);
+
+  const nonPostVerify = await proxyThrough(
+    route.PUT,
+    "PUT",
+    {
+      cookie: "jd-rag-refresh=victim",
+      "sec-fetch-site": "cross-site",
+      origin: "https://evil.example.com",
+    },
+    ["api", "browser-extension", "collect-tickets", "verify"],
+  );
+  assert.equal(nonPostVerify.response.status, 403);
+  assert.equal((await nonPostVerify.response.json()).code, "CROSS_SITE_REQUEST_BLOCKED");
+  assert.equal(nonPostVerify.forwarded.length, 0);
+
+  // Same-origin non-verify requests keep their session credentials intact.
+  const normal = await proxyThrough(
+    POST,
+    "POST",
+    {
+      cookie: "jd-rag-refresh=legit",
+      authorization: "Bearer legit-token",
+      "sec-fetch-site": "same-origin",
+      origin: "http://localhost:3000",
+    },
+    ["api", "auth", "refresh"],
+  );
+  assert.equal(normal.response.status, 200);
+  assert.equal(normal.forwarded[0].get("cookie"), "jd-rag-refresh=legit");
+  assert.equal(normal.forwarded[0].get("authorization"), "Bearer legit-token");
+});

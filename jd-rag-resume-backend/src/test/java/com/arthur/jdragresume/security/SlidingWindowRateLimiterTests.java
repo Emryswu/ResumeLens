@@ -94,6 +94,8 @@ class SlidingWindowRateLimiterTests {
         assertTrue(limiter.tryAcquire(new Key("login", "203.0.113.8", "user0"), 5, loginWindowMs));
         assertTrue(limiter.tryAcquire(new Key("register", "203.0.113.8", null), 5, loginWindowMs));
         assertEquals(100, limiter.trackedKeyCount());
+        // 攻击者尝试新用户名依然被拒（97 >= 97）
+        assertFalse(limiter.tryAcquire(new Key("login", "203.0.113.7", "overflow2"), 5, loginWindowMs));
 
         // 窗口过期后容量自然释放
         now.addAndGet(loginWindowMs + 1);

@@ -3,6 +3,7 @@ package com.arthur.jdragresume.agent;
 import com.arthur.jdragresume.agent.tool.AgentToolRegistry;
 import com.arthur.jdragresume.ai.AiClient;
 import com.arthur.jdragresume.ai.AiProperties;
+import com.arthur.jdragresume.service.ExtensionCollectTicketService;
 import com.arthur.jdragresume.service.JobSearchPreferencesService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -51,10 +52,11 @@ public class AgentConfig {
             BrowserTaskRegistry browserTaskRegistry,
             ConversationStore conversations,
             JobSearchProfile jobSearchProfile,
-            VerifyPriority verifyPriority
+            VerifyPriority verifyPriority,
+            ExtensionCollectTicketService extensionCollectTicketService
     ) {
         return new AgentLoop(agentModel, registry, objectMapper, properties, System::currentTimeMillis, browserTaskRegistry,
-                conversations, jobSearchProfile, verifyPriority);
+                conversations, jobSearchProfile, verifyPriority, extensionCollectTicketService);
     }
 
     /** Hard conditions come from what the user saved on the preferences page, looked up fresh for every check. */

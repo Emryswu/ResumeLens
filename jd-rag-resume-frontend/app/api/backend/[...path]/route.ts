@@ -110,13 +110,9 @@ async function boundedBody(request: Request, limit: number) {
   }
 }
 
+const TICKET_VERIFY_PATH = "api/browser-extension/collect-tickets/verify";
+
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }>; peer?: string }) {
-  if (isCrossSiteWrite(request)) {
-    return Response.json(
-      { success: false, code: "CROSS_SITE_REQUEST_BLOCKED", message: "跨站请求已被拒绝，请从本站页面发起操作", data: null },
-      { status: 403 },
-    );
-  }
   const { path } = await context.params;
   const api = path.length > 1 && path[0] === "api";
   const health = path.length === 2 && path[0] === "actuator" && path[1] === "health";
@@ -125,8 +121,18 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   }
   // A router-normalized alias must not re-enter the BFF without its TCP identity.
   if (!context.peer) return new Response(null, { status: 404 });
+  const normalizedPath = path.join("/");
+  // The browser extension verifies its one-time collect ticket from its service worker
+  // (cross-origin); exempt only this endpoint and strip all session credentials before forwarding.
+  const isTicketVerifyPost = request.method.toUpperCase() === "POST" && normalizedPath === TICKET_VERIFY_PATH;
+  if (!isTicketVerifyPost && isCrossSiteWrite(request)) {
+    return Response.json(
+      { success: false, code: "CROSS_SITE_REQUEST_BLOCKED", message: "跨站请求已被拒绝，请从本站页面发起操作", data: null },
+      { status: 403 },
+    );
+  }
   const incoming = new URL(request.url);
-  const target = `${BACKEND_URL}/${path.join("/")}${incoming.search}`;
+  const target = `${BACKEND_URL}/${normalizedPath}${incoming.search}`;
   const headers = new Headers(request.headers);
   [
     "host",
@@ -137,6 +143,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     "accept-encoding",
     BFF_CLIENT_IP_HEADER,
     ...CLIENT_IP_SOURCE_HEADERS,
+    ...(isTicketVerifyPost ? ["cookie", "authorization"] : []),
   ].forEach((name) => headers.delete(name));
   const ip = clientIp(context.peer, request.headers);
   if (!ip) return new Response(null, { status: 400 });

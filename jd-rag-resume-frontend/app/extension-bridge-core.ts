@@ -1,4 +1,6 @@
 export const EXTENSION_BRIDGE_CHANNEL = "resumelens-browser-extension-v1";
+export const BRIDGE_NONCE_MIN_LENGTH = 16;
+export const BRIDGE_NONCE_MAX_LENGTH = 128;
 
 export type ApiRequester = <T>(path: string, init?: RequestInit) => Promise<T>;
 
@@ -8,6 +10,40 @@ export type ExtensionBridgeRequest = {
   requestId: string;
   action: "prepare" | "latestAnalysis" | "analyze" | "getAnalysis";
   payload?: unknown;
+  nonce?: string;
+};
+
+export type ExtensionBridgeHandshake = {
+  channel: typeof EXTENSION_BRIDGE_CHANNEL;
+  direction: "handshake";
+  nonce: string;
+};
+
+export type ExtensionBridgeHandshakeAck = {
+  channel: typeof EXTENSION_BRIDGE_CHANNEL;
+  direction: "handshake-ack";
+  nonce: string;
+};
+
+export type ExtensionBridgeReady = {
+  channel: typeof EXTENSION_BRIDGE_CHANNEL;
+  direction: "bridge-ready";
+};
+
+export type ExtensionBridgeResponse = {
+  channel: typeof EXTENSION_BRIDGE_CHANNEL;
+  direction: "response";
+  requestId: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+};
+
+export type BridgeMessageTarget = {
+  location: { origin: string };
+  postMessage: (message: unknown, targetOrigin: string) => void;
+  addEventListener: (type: "message", listener: (event: MessageEvent) => void) => void;
+  removeEventListener: (type: "message", listener: (event: MessageEvent) => void) => void;
 };
 
 type SourceIdentity = {
@@ -104,6 +140,108 @@ function analyzeResponseForExtension(value: unknown) {
 
 function pick(value: Record<string, unknown>, keys: string[]) {
   return Object.fromEntries(keys.map((key) => [key, value[key]]));
+}
+
+export function isValidBridgeNonce(value: unknown): value is string {
+  return typeof value === "string"
+    && value.trim().length === value.length
+    && value.length >= BRIDGE_NONCE_MIN_LENGTH
+    && value.length <= BRIDGE_NONCE_MAX_LENGTH;
+}
+
+export function isExtensionBridgeHandshake(value: unknown): value is ExtensionBridgeHandshake {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return item.channel === EXTENSION_BRIDGE_CHANNEL
+    && item.direction === "handshake"
+    && isValidBridgeNonce(item.nonce);
+}
+
+/**
+ * Installs a one-time MessagePort + nonce bridge on `target`.
+ * Only the first valid same-origin handshake locks a `(nonce, port)` pair;
+ * page-level `window.postMessage` requests and subsequent handshakes are ignored.
+ */
+export function installExtensionBridge(
+  target: BridgeMessageTarget,
+  requestApi: ApiRequester,
+): () => void {
+  let lockedNonce: string | null = null;
+  let lockedPort: MessagePort | null = null;
+  let disposed = false;
+
+  const postPortResponse = (
+    port: MessagePort,
+    requestId: string,
+    response: Pick<ExtensionBridgeResponse, "ok" | "result" | "error">,
+  ) => {
+    port.postMessage({
+      channel: EXTENSION_BRIDGE_CHANNEL,
+      direction: "response",
+      requestId,
+      ...response,
+    } satisfies ExtensionBridgeResponse);
+  };
+
+  const onPortMessage = (event: MessageEvent) => {
+    if (disposed || !lockedNonce || !lockedPort) return;
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+    if ((data as { nonce?: unknown }).nonce !== lockedNonce) return;
+    if (!isExtensionBridgeRequest(data)) return;
+
+    const activePort = lockedPort;
+    const request = data;
+    void dispatchExtensionBridgeRequest(request, requestApi)
+      .then((result) => {
+        if (!disposed && lockedPort === activePort) {
+          postPortResponse(activePort, request.requestId, { ok: true, result });
+        }
+      })
+      .catch((reason) => {
+        if (!disposed && lockedPort === activePort) {
+          postPortResponse(activePort, request.requestId, {
+            ok: false,
+            error: reason instanceof Error ? reason.message : "ResumeLens 请求失败",
+          });
+        }
+      });
+  };
+
+  const onWindowMessage = (event: MessageEvent) => {
+    if (disposed) return;
+    if (event.source !== (target as unknown) || event.origin !== target.location.origin) return;
+    if (lockedPort !== null) return;
+    if (!isExtensionBridgeHandshake(event.data)) return;
+    const port = event.ports?.[0];
+    if (!port || typeof port.postMessage !== "function") return;
+
+    lockedNonce = event.data.nonce;
+    lockedPort = port;
+    port.onmessage = onPortMessage;
+    port.postMessage({
+      channel: EXTENSION_BRIDGE_CHANNEL,
+      direction: "handshake-ack",
+      nonce: lockedNonce,
+    } satisfies ExtensionBridgeHandshakeAck);
+  };
+
+  target.addEventListener("message", onWindowMessage);
+  target.postMessage(
+    { channel: EXTENSION_BRIDGE_CHANNEL, direction: "bridge-ready" } satisfies ExtensionBridgeReady,
+    target.location.origin,
+  );
+
+  return () => {
+    disposed = true;
+    target.removeEventListener("message", onWindowMessage);
+    if (lockedPort) {
+      lockedPort.onmessage = null;
+      lockedPort.close?.();
+      lockedPort = null;
+    }
+    lockedNonce = null;
+  };
 }
 
 export function isExtensionBridgeRequest(value: unknown): value is ExtensionBridgeRequest {

@@ -54,7 +54,7 @@
    * sleep(ms), now(), epoch.
    */
   function create(deps) {
-    const { browser, storage, daily, random, sleep, now, epoch } = deps;
+    const { browser, storage, daily, random, sleep, now, epoch, verifyTicket } = deps;
     function today() {
       return BUDGET_DATE_FORMAT.format(now());
     }
@@ -76,6 +76,10 @@
         : search.validateCommand(rawCommand);
       if (!validation.ok) return { ok: false, code: "INVALID_COMMAND", error: validation.error };
       const command = validation.command;
+      const ticket = typeof rawCommand?.collectTicket === "string" ? rawCommand.collectTicket.trim() : "";
+      if (verifyTicket && !ticket) {
+        return { ok: false, code: "TICKET_REQUIRED", error: STOP_MESSAGES.TICKET_REQUIRED };
+      }
       const existing = await status(command.taskId);
       // Starting is idempotent: a page that reconnects with the same id gets the same task back.
       if (existing) return { ok: true, task: existing };
@@ -89,6 +93,23 @@
       }
       if ((await dailyPagesUsed()) >= search.LIMITS.maxPagesPerDay) {
         return { ok: false, code: "DAILY_LIMIT", error: STOP_MESSAGES.DAILY_LIMIT };
+      }
+      if (verifyTicket) {
+        const action = command.mode === "detail" ? "verifyBossJob" : "collectBossJobs";
+        let valid = false;
+        try {
+          valid = Boolean(await verifyTicket({
+            taskId: command.taskId,
+            action,
+            ticket,
+            origin: rawCommand?.origin,
+          }));
+        } catch {
+          valid = false;
+        }
+        if (!valid) {
+          return { ok: false, code: "TICKET_INVALID", error: STOP_MESSAGES.TICKET_INVALID };
+        }
       }
       const state = {
         taskId: command.taskId,

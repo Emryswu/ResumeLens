@@ -38,8 +38,9 @@ public class GlobalExceptionHandler {
         HttpStatus status = switch (ex.getCode()) {
             case "PAYLOAD_TOO_LARGE" -> HttpStatus.PAYLOAD_TOO_LARGE;
             case "REFRESH_TOKEN_INVALID", "REFRESH_TOKEN_EXPIRED", "REFRESH_TOKEN_REUSED" -> HttpStatus.UNAUTHORIZED;
+            case "COLLECT_TICKET_INVALID" -> HttpStatus.FORBIDDEN;
             case "AUTH_RATE_LIMITED", "ANALYSIS_RATE_LIMITED", "ANALYSIS_TOO_MANY_PENDING",
-                 "AGENT_RATE_LIMITED" -> HttpStatus.TOO_MANY_REQUESTS;
+                 "AGENT_RATE_LIMITED", "RATE_LIMITED" -> HttpStatus.TOO_MANY_REQUESTS;
             // ACCOUNT_CONFLICT 必须与 DataIntegrityViolationException 同为 409：
             // 串行注册被应用层查重拦下、并发注册被唯一约束拦下，是同一件事的两条路径。
             // ANALYSIS_DELETE_PENDING 同理：请求本身合法，但与当前资源状态冲突。

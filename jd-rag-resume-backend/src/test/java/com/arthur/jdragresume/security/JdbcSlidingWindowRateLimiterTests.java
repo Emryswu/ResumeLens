@@ -46,6 +46,8 @@ class JdbcSlidingWindowRateLimiterTests {
 
     private record Entry(long id, String bucketKey, long hitAtMs, long expiresAtMs) {}
 
+    private record BucketMeta(String ownerHash, int isSubject) {}
+
     @Test
     void sharesWindowAcrossInstancesReleasesUserBucketAndCleansUpExpiredRows() {
         AtomicLong now = new AtomicLong(1_000_000L);
@@ -81,7 +83,7 @@ class JdbcSlidingWindowRateLimiterTests {
     }
 
     @Test
-    void rejectsNewBucketsAtCapacityButExistingBucketsContinueAndCleanupRestoresAdmission() {
+    void rejectsNewBucketsAtCapacityForLargestOwnerWhileExistingBucketsContinueAndCleanupRestoresAdmission() {
         AtomicLong now = new AtomicLong(1_000_000L);
         Map<String, Long> buckets = new HashMap<>();
         List<Entry> entries = new ArrayList<>();
@@ -89,8 +91,8 @@ class JdbcSlidingWindowRateLimiterTests {
         JdbcSlidingWindowRateLimiter a = new JdbcSlidingWindowRateLimiter(jdbc, NOOP_TX, now::get, 100, 2);
         JdbcSlidingWindowRateLimiter b = new JdbcSlidingWindowRateLimiter(jdbc, NOOP_TX, now::get, 100, 2);
         Key first = new Key("login", "192.0.2.1", "alice");
-        Key second = new Key("login", "192.0.2.2", "bob");
-        Key third = new Key("login", "192.0.2.3", "charlie");
+        Key second = new Key("login", "192.0.2.1", "bob");
+        Key third = new Key("login", "192.0.2.1", "charlie");
         assertTrue(a.tryAcquire(first, 3, 1_000));
         assertTrue(b.tryAcquire(second, 3, 1_000));
         assertFalse(b.tryAcquire(third, 3, 1_000));
@@ -100,6 +102,65 @@ class JdbcSlidingWindowRateLimiterTests {
         assertEquals(3, a.cleanupExpired());
         assertTrue(buckets.isEmpty());
         assertTrue(b.tryAcquire(third, 3, 1_000));
+    }
+
+    @Test
+    void evictsLargestOwnerSubjectBucketAtCapacitySoLegitimateIpSucceedsWhileAttackerIsRejected() {
+        AtomicLong now = new AtomicLong(1_000_000L);
+        Map<String, Long> buckets = new HashMap<>();
+        List<Entry> entries = new ArrayList<>();
+        AtomicLong capacity = new AtomicLong();
+        JdbcTemplate jdbc = mockJdbc(buckets, new HashMap<>(), entries, new AtomicLong(), capacity, List.of());
+        JdbcSlidingWindowRateLimiter a = new JdbcSlidingWindowRateLimiter(jdbc, NOOP_TX, now::get, 100, 4);
+        JdbcSlidingWindowRateLimiter b = new JdbcSlidingWindowRateLimiter(jdbc, NOOP_TX, now::get, 100, 4);
+
+        Key attackerIp = new Key("login", "203.0.113.7", null);
+        assertTrue(a.tryAcquire(attackerIp, 1, 10_000));
+        now.addAndGet(1);
+        assertTrue(a.tryAcquire(new Key("login", "203.0.113.7", "user1"), 3, 10_000));
+        now.addAndGet(1);
+        assertTrue(a.tryAcquire(new Key("login", "203.0.113.7", "user2"), 3, 10_000));
+        now.addAndGet(1);
+        assertTrue(a.tryAcquire(new Key("login", "203.0.113.7", "user3"), 3, 10_000));
+        assertEquals(4, buckets.size());
+        assertEquals(4L, capacity.get());
+
+        // Attacker holding all 4 buckets cannot create another bucket.
+        assertFalse(b.tryAcquire(new Key("login", "203.0.113.7", "user4"), 3, 10_000));
+        assertEquals(4, buckets.size());
+        assertEquals(4L, capacity.get());
+
+        // Legitimate user from another IP succeeds by evicting attacker's newest subject bucket first.
+        Key legitIp = new Key("login", "203.0.113.8", null);
+        Key legitUser = new Key("login", "203.0.113.8", "alice");
+        assertTrue(b.tryAcquire(legitIp, 5, 10_000));
+        assertTrue(b.tryAcquire(legitUser, 3, 10_000));
+        assertEquals(4, buckets.size());
+        assertEquals(4L, capacity.get());
+
+        // Attacker's IP aggregate bucket was preserved, while attacker still cannot create new usernames.
+        assertFalse(a.tryAcquire(attackerIp, 1, 10_000));
+        assertFalse(a.tryAcquire(new Key("login", "203.0.113.7", "user5"), 3, 10_000));
+        assertFalse(buckets.containsKey(JdbcSlidingWindowRateLimiter.encodeKey(new Key("login", "203.0.113.7", "user3"))));
+        assertTrue(buckets.containsKey(JdbcSlidingWindowRateLimiter.encodeKey(attackerIp)));
+    }
+
+    @Test
+    void returnsFalseWithoutCorruptingCapacityWhenNoVictimCanBeLocked() {
+        AtomicLong now = new AtomicLong(1_000_000L);
+        Map<String, Long> buckets = new HashMap<>();
+        List<Entry> entries = new ArrayList<>();
+        AtomicLong capacity = new AtomicLong();
+        Key attackerKey = new Key("login", "203.0.113.7", "user1");
+        String attackerBucket = JdbcSlidingWindowRateLimiter.encodeKey(attackerKey);
+        JdbcTemplate jdbc = mockJdbc(buckets, new HashMap<>(), entries, new AtomicLong(), capacity, List.of(attackerBucket));
+        JdbcSlidingWindowRateLimiter limiter = new JdbcSlidingWindowRateLimiter(jdbc, NOOP_TX, now::get, 100, 1);
+
+        assertTrue(limiter.tryAcquire(attackerKey, 3, 10_000));
+        assertFalse(limiter.tryAcquire(new Key("login", "203.0.113.8", "alice"), 3, 10_000));
+        assertEquals(1, buckets.size());
+        assertEquals(1L, capacity.get());
+        assertTrue(buckets.containsKey(attackerBucket));
     }
 
     @Test
@@ -152,15 +213,38 @@ class JdbcSlidingWindowRateLimiterTests {
 
     @SuppressWarnings("unchecked")
     private static JdbcTemplate mockJdbc(Map<String, Long> buckets, List<Entry> entries, AtomicLong ids) {
+        return mockJdbc(buckets, new HashMap<>(), entries, ids, new AtomicLong(), List.of());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static JdbcTemplate mockJdbc(
+            Map<String, Long> buckets,
+            Map<String, BucketMeta> metas,
+            List<Entry> entries,
+            AtomicLong ids,
+            AtomicLong capacity,
+            List<String> lockedBuckets
+    ) {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         Map<String, String> tokens = new HashMap<>();
-        AtomicLong capacity = new AtomicLong();
         when(jdbc.update(contains("INSERT INTO rate_limit_buckets"), anyString(), anyLong(), anyString()))
                 .thenAnswer(inv -> {
                     String key = inv.getArgument(1);
                     long ts = inv.getArgument(2);
                     if (buckets.putIfAbsent(key, ts) == null) {
                         tokens.put(key, inv.getArgument(3));
+                        metas.put(key, new BucketMeta("", 0));
+                        return 1;
+                    }
+                    return 0;
+                });
+        when(jdbc.update(contains("INSERT INTO rate_limit_buckets"), anyString(), anyLong(), anyString(), anyString(), anyInt()))
+                .thenAnswer(inv -> {
+                    String key = inv.getArgument(1);
+                    long ts = inv.getArgument(2);
+                    if (buckets.putIfAbsent(key, ts) == null) {
+                        tokens.put(key, inv.getArgument(3));
+                        metas.put(key, new BucketMeta(inv.getArgument(4), inv.getArgument(5)));
                         return 1;
                     }
                     return 0;
@@ -176,10 +260,75 @@ class JdbcSlidingWindowRateLimiterTests {
                 });
         when(jdbc.update(contains("tracked_buckets = tracked_buckets - 1")))
                 .thenAnswer(inv -> { capacity.decrementAndGet(); return 1; });
+        when(jdbc.query(contains("SELECT owner_hash, COUNT(*) AS cnt FROM rate_limit_buckets"), any(RowMapper.class), anyString()))
+                .thenAnswer(inv -> {
+                    RowMapper<Object> mapper = inv.getArgument(1);
+                    String excluded = inv.getArgument(2);
+                    Map<String, Long> counts = new HashMap<>();
+                    for (Map.Entry<String, BucketMeta> entry : metas.entrySet()) {
+                        if (!entry.getKey().equals(excluded)) {
+                            counts.merge(entry.getValue().ownerHash(), 1L, Long::sum);
+                        }
+                    }
+                    return counts.entrySet().stream()
+                            .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
+                                    .thenComparing(Map.Entry.<String, Long>comparingByKey().reversed()))
+                            .limit(1)
+                            .map(top -> {
+                                try {
+                                    ResultSet rs = mock(ResultSet.class);
+                                    when(rs.getString(1)).thenReturn(top.getKey());
+                                    when(rs.getLong(2)).thenReturn(top.getValue());
+                                    return mapper.mapRow(rs, 0);
+                                } catch (Exception ex) {
+                                    throw new RuntimeException(ex);
+                                }
+                            }).toList();
+                });
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM rate_limit_buckets WHERE owner_hash = ?"),
+                eq(Long.class), anyString(), anyString())).thenAnswer(inv -> {
+            String ownerHash = inv.getArgument(2);
+            String excluded = inv.getArgument(3);
+            return metas.entrySet().stream()
+                    .filter(e -> !e.getKey().equals(excluded) && ownerHash.equals(e.getValue().ownerHash()))
+                    .count();
+        });
+        when(jdbc.query(contains("FOR UPDATE SKIP LOCKED"), any(RowMapper.class), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    RowMapper<String> mapper = inv.getArgument(1);
+                    String ownerHash = inv.getArgument(2);
+                    String excluded = inv.getArgument(3);
+                    return metas.entrySet().stream()
+                            .filter(e -> !e.getKey().equals(excluded)
+                                    && ownerHash.equals(e.getValue().ownerHash())
+                                    && !lockedBuckets.contains(e.getKey()))
+                            .sorted(Comparator.<Map.Entry<String, BucketMeta>>comparingInt(e -> e.getValue().isSubject()).reversed()
+                                    .thenComparing(Comparator.<Map.Entry<String, BucketMeta>>comparingLong(
+                                            e -> buckets.getOrDefault(e.getKey(), 0L)).reversed())
+                                    .thenComparing(Map.Entry.<String, BucketMeta>comparingByKey().reversed()))
+                            .limit(1)
+                            .map(victim -> {
+                                try {
+                                    ResultSet rs = mock(ResultSet.class);
+                                    when(rs.getString(1)).thenReturn(victim.getKey());
+                                    return mapper.mapRow(rs, 0);
+                                } catch (Exception ex) {
+                                    throw new RuntimeException(ex);
+                                }
+                            }).toList();
+                });
+        when(jdbc.update(eq("DELETE FROM rate_limit_entries WHERE bucket_key = ?"), anyString()))
+                .thenAnswer(inv -> {
+                    String key = inv.getArgument(1);
+                    int before = entries.size();
+                    entries.removeIf(e -> e.bucketKey().equals(key));
+                    return before - entries.size();
+                });
         when(jdbc.update(eq("DELETE FROM rate_limit_buckets WHERE bucket_key = ?"), anyString()))
                 .thenAnswer(inv -> {
                     String key = inv.getArgument(1);
                     tokens.remove(key);
+                    metas.remove(key);
                     return buckets.remove(key) != null ? 1 : 0;
                 });
         when(jdbc.query(contains("WHERE NOT EXISTS (SELECT 1 FROM rate_limit_entries"), any(RowMapper.class), anyInt()))

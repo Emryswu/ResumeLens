@@ -266,3 +266,17 @@ test("an already expired task never contacts the extension", async () => {
   assert.deepEqual(await run.result, { outcome: "expired" });
   assert.equal(run.posted.length, 0);
 });
+
+test("a collectTicket requires the collectTicket capability and forwards the ticket unchanged", async () => {
+  const task = { ...TASK, command: { ...TASK.command, collectTicket: "ticket-secret-123" } };
+  const outdated = start({ task });
+  outdated.reply("r1", { type: "pong", capabilities: ["collectBossJobs", "sharedPageBudget"] });
+  assert.deepEqual(await outdated.result, { outcome: "completed", report: { type: "rejected", code: "EXTENSION_OUTDATED" } });
+  assert.equal(outdated.posted.length, 1);
+
+  const capable = start({ task });
+  capable.reply("r1", { type: "pong", capabilities: ["collectBossJobs", "collectTicket"] });
+  assert.equal(capable.posted[1].payload?.collectTicket, "ticket-secret-123");
+  capable.reply("r2", { type: "result", task: { status: "completed", jobs: [] } });
+  await capable.result;
+});

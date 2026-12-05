@@ -245,6 +245,27 @@ importScripts(
     },
   };
 
+  async function verifyTicket({ taskId, action, ticket, origin }) {
+    if (!origin || !ALLOWED_ORIGINS.has(origin)) return false;
+    const url = new URL("/api/backend/api/browser-extension/collect-tickets/verify", origin).href;
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "omit",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ taskId, action, ticket }),
+    });
+    if (!response.ok) return false;
+    const body = await response.json().catch(() => null);
+    return Boolean(
+      body
+      && body.success === true
+      && body.data
+      && body.data.valid === true
+      && body.data.taskId === taskId
+      && body.data.action === action,
+    );
+  }
+
   const runner = globalThis.ResumeLensCollectRunner.create({
     browser,
     storage,
@@ -253,6 +274,7 @@ importScripts(
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: Date.now,
     epoch: crypto.randomUUID(),
+    verifyTicket,
   });
   void runner.recoverStaleTasks();
 
@@ -286,8 +308,9 @@ importScripts(
         // Subscribe first, so no progress event falls between starting and listening.
         follow(taskId);
         const command = message.command && typeof message.command === "object" ? message.command : {};
-        const returnUrl = new URL("/assistant", port.sender.origin || port.sender.url).href;
-        const started = await runner.start({ ...command, taskId, returnUrl });
+        const senderOrigin = port.sender.origin || new URL(port.sender.url).origin;
+        const returnUrl = new URL("/assistant", senderOrigin).href;
+        const started = await runner.start({ ...command, taskId, returnUrl, origin: senderOrigin });
         if (!started.ok) post({ type: "rejected", taskId, code: started.code, error: started.error });
         else reportTask(started.task);
       } else if (message.type === "status") {

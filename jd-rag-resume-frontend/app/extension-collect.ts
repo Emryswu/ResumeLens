@@ -79,8 +79,10 @@ export function runExtensionCollect(options: ExtensionCollectOptions): Promise<B
         const capabilities = Array.isArray(payload.capabilities) ? payload.capabilities : [];
         const needsExperienceFilter = typeof task.command.experience === "string" && task.command.experience !== "不限";
         const needsSharedBudget = task.command.pageAllowance !== undefined;
+        const needsCollectTicket = task.command.collectTicket !== undefined;
         if (!capabilities.includes(task.action) || (needsExperienceFilter && !capabilities.includes("experienceFilter"))
-            || (needsSharedBudget && !capabilities.includes("sharedPageBudget"))) {
+            || (needsSharedBudget && !capabilities.includes("sharedPageBudget"))
+            || (needsCollectTicket && !capabilities.includes("collectTicket"))) {
           rejected("EXTENSION_OUTDATED");
           return;
         }
