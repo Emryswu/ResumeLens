@@ -7,10 +7,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 /** Each required group is one scoring unit: one skill, or any one of several alternatives. */
 record HardSkillRequirements(List<List<String>> required, List<String> preferred) {
+    private static final ConcurrentMap<String, Pattern> ALIAS_PATTERN_CACHE = new ConcurrentHashMap<>();
     private static final Pattern PREFERRED = Pattern.compile(
             "优先|加分|优选|更佳|更好|\\b(?:nice\\s+to\\s+have|preferred|a\\s+plus|bonus|optional)\\b",
             Pattern.CASE_INSENSITIVE);
@@ -120,13 +123,15 @@ record HardSkillRequirements(List<List<String>> required, List<String> preferred
         return result;
     }
 
-    private static Pattern aliasPattern(String alias) {
+    static Pattern aliasPattern(String alias) {
         String normalized = alias.toLowerCase(Locale.ROOT);
-        // ASCII boundaries allow skills adjacent to Chinese text without matching Java in JavaScript.
-        String regex = normalized.chars().allMatch(ch -> ch < 128)
-                ? "(?<![A-Za-z0-9])" + Pattern.quote(normalized) + "(?![A-Za-z0-9])"
-                : Pattern.quote(normalized);
-        return Pattern.compile(regex, Pattern.CASE_INSENSITIVE);
+        return ALIAS_PATTERN_CACHE.computeIfAbsent(normalized, key -> {
+            // ASCII boundaries allow skills adjacent to Chinese text without matching Java in JavaScript.
+            String regex = key.chars().allMatch(ch -> ch < 128)
+                    ? "(?<![A-Za-z0-9])" + Pattern.quote(key) + "(?![A-Za-z0-9])"
+                    : Pattern.quote(key);
+            return Pattern.compile(regex, Pattern.CASE_INSENSITIVE);
+        });
     }
 
     private static List<String> dictionaryOrder(java.util.Collection<String> skills, Map<String, List<String>> aliases) {

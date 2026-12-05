@@ -1,6 +1,7 @@
 package com.arthur.jdragresume.agent.tool;
 
 import com.arthur.jdragresume.agent.JdFreshness;
+import com.arthur.jdragresume.agent.VerifyPriority;
 import com.arthur.jdragresume.dto.job.JobCaptureRequest;
 import com.arthur.jdragresume.dto.job.JobCaptureResponse;
 import com.arthur.jdragresume.dto.job.JobDescriptionResponse;
@@ -98,10 +99,17 @@ public class VerifyBossJobTool implements DeferrableTool {
     }
 
     private static Done alreadyFullResult(JobDescriptionResponse job) {
-        return new Done(Map.of("jobId", job.id(), "captureDepth", "FULL",
-                "alreadyVerified", true, "verificationStatus", "ALREADY_FULL",
-                "verifiedAt", job.fullVerifiedAt().toString(),
-                "next", "调用 get_job 读取完整正文并核实硬性条件"));
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("jobId", job.id());
+        if (job.location() != null) {
+            result.put("location", job.location());
+        }
+        result.put("captureDepth", "FULL");
+        result.put("alreadyVerified", true);
+        result.put("verificationStatus", "ALREADY_FULL");
+        result.put("verifiedAt", job.fullVerifiedAt().toString());
+        result.put("next", "调用 get_job 读取完整正文并核实硬性条件");
+        return new Done(result);
     }
 
     @Override
@@ -153,10 +161,11 @@ public class VerifyBossJobTool implements DeferrableTool {
         if (description.length() < 60 || description.contains("BOSS 搜索列表摘要")) {
             throw invalidReport();
         }
+        String location = resolveLocation(existing.location(), optionalText(item, "location", 80));
         JobCaptureResponse captured = jobs.capture(new JobCaptureRequest(
                 requiredText(item, "title", 160),
                 requiredText(item, "companyName", 120),
-                optionalText(item, "location", 80),
+                location,
                 optionalText(item, "employmentType", 60),
                 description,
                 optionalText(item, "requirements", 20_000),
@@ -167,12 +176,52 @@ public class VerifyBossJobTool implements DeferrableTool {
         }
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("jobId", captured.job().id());
+        if (captured.job().location() != null) {
+            result.put("location", captured.job().location());
+        }
         result.put("captureDepth", "FULL");
         result.put("verificationStatus", "SAVED_FULL");
         result.put("verifiedAt", String.valueOf(captured.job().fullVerifiedAt()));
         result.put("contentChanged", captured.contentChanged());
         result.put("next", "调用 get_job 查看完整 JD，对照简历逐项核实门槛；未写明的条件保持未知");
         return result;
+    }
+
+    /**
+     * BOSS detail pages frequently expose a street/district address without the city name; preserve the
+     * existing city prefix when the stored listing already had one so city matching keeps working.
+     */
+    static String resolveLocation(String existingLocation, String detailLocation) {
+        String existingTrimmed = trimToNull(existingLocation);
+        String detailTrimmed = trimToNull(detailLocation);
+        if (detailTrimmed == null) {
+            return existingTrimmed;
+        }
+        String existingCity = VerifyPriority.city(existingTrimmed);
+        if (existingCity == null) {
+            return detailTrimmed;
+        }
+        if (detailTrimmed.equals(existingCity) || detailTrimmed.equals(existingCity + "市")) {
+            return existingTrimmed;
+        }
+        if (VerifyPriority.city(detailTrimmed) != null) {
+            return detailTrimmed;
+        }
+        String rest = detailTrimmed.startsWith(existingCity)
+                ? detailTrimmed.substring(existingCity.length())
+                : detailTrimmed;
+        rest = rest.replaceFirst("^[·・•\\s]+", "");
+        if (rest.isEmpty()) {
+            return existingTrimmed;
+        }
+        String normalized = existingCity + "·" + rest;
+        return normalized.length() <= 80 ? normalized : normalized.substring(0, 80);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static void requireBoss(JobDescriptionResponse job) {

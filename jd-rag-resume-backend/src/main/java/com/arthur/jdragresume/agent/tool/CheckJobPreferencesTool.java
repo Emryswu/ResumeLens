@@ -1,6 +1,9 @@
 package com.arthur.jdragresume.agent.tool;
 
+import com.arthur.jdragresume.agent.ConversationStore;
 import com.arthur.jdragresume.agent.JdFreshness;
+import com.arthur.jdragresume.agent.JobSearchContext;
+import com.arthur.jdragresume.agent.VerifyPriority;
 import com.arthur.jdragresume.dto.job.JobDescriptionResponse;
 import com.arthur.jdragresume.service.JobAvailabilityMatcher;
 import com.arthur.jdragresume.service.JobDescriptionService;
@@ -20,17 +23,24 @@ public class CheckJobPreferencesTool implements AgentTool {
     private final JobDescriptionService jobs;
     private final JobSearchPreferencesService preferences;
     private final JdFreshness freshness;
+    private final ConversationStore conversations;
 
     public CheckJobPreferencesTool(JobDescriptionService jobs, JobSearchPreferencesService preferences) {
-        this(jobs, preferences, null);
+        this(jobs, preferences, null, null);
+    }
+
+    public CheckJobPreferencesTool(JobDescriptionService jobs, JobSearchPreferencesService preferences,
+                                   JdFreshness freshness) {
+        this(jobs, preferences, freshness, null);
     }
 
     @Autowired
     public CheckJobPreferencesTool(JobDescriptionService jobs, JobSearchPreferencesService preferences,
-                                   JdFreshness freshness) {
+                                   JdFreshness freshness, ConversationStore conversations) {
         this.jobs = jobs;
         this.preferences = preferences;
         this.freshness = freshness;
+        this.conversations = conversations;
     }
 
     @Override public String name() { return "check_job_preferences"; }
@@ -54,13 +64,18 @@ public class CheckJobPreferencesTool implements AgentTool {
         if (status == JdFreshness.Status.EXPIRED) {
             caveat += "；且当前完整 JD 核实已过期，请调用 verify_boss_job 重新核实最新要求";
         }
-        return new Result(job.id(), job.captureDepth(), status == null ? null : status.name(), own.configured(),
+        JobSearchContext search = conversations == null || context.run() == null
+                ? JobSearchContext.empty()
+                : conversations.searchContext(context.run());
+        String hardConflict = VerifyPriority.hardConflict(job, own, search);
+        return new Result(job.id(), job.location(), job.captureDepth(), status == null ? null : status.name(),
+                own.configured(), hardConflict,
                 JobAvailabilityMatcher.compare(own, job.captureDepth(), job.description(),
                         job.requirements(), job.location()),
                 caveat);
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Result(Long jobId, String captureDepth, String jdStatus, boolean preferencesConfigured,
-                  JobAvailabilityMatcher.Comparison findings, String caveat) { }
+    record Result(Long jobId, String location, String captureDepth, String jdStatus, boolean preferencesConfigured,
+                  String hardConflict, JobAvailabilityMatcher.Comparison findings, String caveat) { }
 }

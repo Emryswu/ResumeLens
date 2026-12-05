@@ -7,6 +7,7 @@ import com.arthur.jdragresume.exception.ResourceNotFoundException;
 import com.arthur.jdragresume.service.JobAvailabilityMatcher;
 import com.arthur.jdragresume.service.JobDescriptionService;
 import com.arthur.jdragresume.service.JobSearchPreferencesService;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -40,11 +41,9 @@ public class VerifyPriority {
      */
     public static String hardConflict(JobDescriptionResponse job, JobSearchPreferencesView own, JobSearchContext search) {
         List<String> reasons = new ArrayList<>();
-        String jobCity = city(job.location());
-        String wanted = search.city();
-        if (jobCity != null && wanted != null && !wanted.isBlank() && !"全国".equals(wanted)
-                && !jobCity.equals(JobAvailabilityMatcher.compactPlace(wanted))) {
-            reasons.add("岗位在" + jobCity + "，本次求职城市是" + wanted);
+        String cityReason = cityConflict(job.location(), search);
+        if (cityReason != null) {
+            reasons.add(cityReason);
         }
         var check = JobAvailabilityMatcher.compare(own, job.captureDepth(), job.description(), job.requirements(),
                 job.location());
@@ -56,10 +55,60 @@ public class VerifyPriority {
     }
 
     /**
+     * Evaluates a serialized {@code check_job_preferences} payload under the same city and blocking rules as
+     * {@link #hardConflict(JobDescriptionResponse, JobSearchPreferencesView, JobSearchContext)}.
+     */
+    static String hardConflict(JsonNode checkData, String knownLocation, JobSearchContext search) {
+        List<String> reasons = new ArrayList<>();
+        if (checkData != null) {
+            String toolConflict = checkData.path("hardConflict").asText("").strip();
+            if (!toolConflict.isEmpty()) {
+                reasons.add(toolConflict);
+            }
+        }
+        String location = checkData != null && checkData.hasNonNull("location")
+                ? checkData.path("location").asText()
+                : knownLocation;
+        String cityReason = cityConflict(location, search);
+        if (cityReason != null && reasons.stream().noneMatch(reason -> reason.contains(cityReason))) {
+            reasons.add(cityReason);
+        }
+        if (checkData != null) {
+            JsonNode findings = checkData.path("findings");
+            if (findings.isObject()) {
+                boolean hasDimensionBlock = false;
+                for (String field : List.of("duration", "attendance", "district", "education", "experience", "graduation")) {
+                    JsonNode finding = findings.path(field);
+                    if ("BLOCKED".equals(finding.path("status").asText())) {
+                        hasDimensionBlock = true;
+                        String explanation = finding.path("explanation").asText("").strip();
+                        reasons.add(explanation.isEmpty() ? field + "冲突" : explanation);
+                    }
+                }
+                // Minimal test payloads may set findings.hardBlock without per-dimension findings.
+                if (!hasDimensionBlock && findings.path("hardBlock").asBoolean(false)) {
+                    reasons.add("存在求职硬条件冲突");
+                }
+            }
+        }
+        return reasons.isEmpty() ? null : String.join("；", reasons);
+    }
+
+    private static String cityConflict(String location, JobSearchContext search) {
+        String jobCity = city(location);
+        String wanted = search == null ? null : search.city();
+        if (jobCity != null && wanted != null && !wanted.isBlank() && !"全国".equals(wanted)
+                && !jobCity.equals(JobAvailabilityMatcher.compactPlace(wanted))) {
+            return "岗位在" + jobCity + "，本次求职城市是" + wanted;
+        }
+        return null;
+    }
+
+    /**
      * The city in a stored location, or null when it cannot be told: {@code 杭州·余杭区·未来科技城} from the
      * extension, {@code 深圳市龙岗区} in older rows. A bare district such as {@code 余杭区} names no city.
      */
-    static String city(String location) {
+    public static String city(String location) {
         if (location == null || location.isBlank()) return null;
         String head = location.contains("·") ? location.split("·")[0]
                 : location.contains("市") ? location.substring(0, location.indexOf('市')) : null;

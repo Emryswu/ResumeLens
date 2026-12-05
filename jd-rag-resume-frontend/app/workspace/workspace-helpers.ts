@@ -53,17 +53,17 @@ export function jobSortShortLabel(sort: JobSort): string {
   return JOB_SORT_OPTIONS.find((option) => option.value === sort)?.shortLabel ?? "按语义相关度";
 }
 
-export function analysisTimestamp(item?: AnalysisSummary): number {
+function analysisTimestamp(item?: AnalysisSummary): number {
   const timestamp = item?.createdAt ? Date.parse(item.createdAt) : Number.NaN;
   return Number.isFinite(timestamp) ? timestamp : -1;
 }
 
-export function analysisScore(item?: AnalysisSummary): number {
+function analysisScore(item?: AnalysisSummary): number {
   const score = Number(item?.matchScore);
   return item?.status === "COMPLETED" && Number.isFinite(score) ? score : -1;
 }
 
-export function jobTimestamp(item: Job): number {
+function jobTimestamp(item: Job): number {
   const timestamp = item.createdAt ? Date.parse(item.createdAt) : Number.NaN;
   return Number.isFinite(timestamp) ? timestamp : -1;
 }

@@ -2,7 +2,9 @@ package com.arthur.jdragresume.service;
 
 import com.arthur.jdragresume.dto.job.JobCaptureRequest;
 import com.arthur.jdragresume.dto.job.JobCaptureResponse;
+import com.arthur.jdragresume.dto.job.ListingCaptureResult;
 import com.arthur.jdragresume.entity.AppUser;
+import com.arthur.jdragresume.entity.CaptureDepth;
 import com.arthur.jdragresume.entity.JobDescription;
 import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.repository.AppUserRepository;
@@ -11,9 +13,19 @@ import com.arthur.jdragresume.security.CurrentUserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -112,6 +124,146 @@ class JobDescriptionServiceCaptureTests {
                     () -> service.findBySource("BOSS", sourceJobId));
             assertEquals("VALIDATION_ERROR", ex.getCode());
         }
+    }
+
+    @Test
+    void captureListingsComputesEmbeddingsOutsideTransactionAndUsesBatchLookupAndSaveAll() {
+        AppUser user = new AppUser();
+        user.setUsername("arthur");
+        ReflectionTestUtils.setField(user, "id", 1L);
+
+        Map<String, JobDescription> store = new LinkedHashMap<>();
+        JobDescription existing1 = new JobDescription();
+        ReflectionTestUtils.setField(existing1, "id", 101L);
+        existing1.setUser(user);
+        existing1.setTitle("Existing 1");
+        existing1.setCompanyName("Acme");
+        existing1.setDescription("Existing JD 1");
+        existing1.setSourcePlatform("BOSS");
+        existing1.setSourceJobId("exist-1");
+        existing1.setCaptureDepth(CaptureDepth.LISTING);
+        store.put("exist-1", existing1);
+
+        JobDescription existing2 = new JobDescription();
+        ReflectionTestUtils.setField(existing2, "id", 102L);
+        existing2.setUser(user);
+        existing2.setTitle("Existing 2");
+        existing2.setCompanyName("Acme");
+        existing2.setDescription("Existing JD 2");
+        existing2.setSourcePlatform("BOSS");
+        existing2.setSourceJobId("exist-2");
+        existing2.setCaptureDepth(CaptureDepth.FULL);
+        store.put("exist-2", existing2);
+
+        List<String> events = new ArrayList<>();
+        AtomicInteger singleLookups = new AtomicInteger();
+        AtomicInteger singleSaves = new AtomicInteger();
+        AtomicInteger batchLookups = new AtomicInteger();
+        AtomicInteger batchSaves = new AtomicInteger();
+        AtomicLong seq = new AtomicLong(200L);
+
+        JobDescriptionRepository batchRepo = proxy(JobDescriptionRepository.class, (ignored, method, args) -> switch (method.getName()) {
+            case "findByUserIdAndSourcePlatformAndSourceJobId" -> {
+                singleLookups.incrementAndGet();
+                yield Optional.ofNullable(store.get((String) args[2]));
+            }
+            case "findByUserIdAndSourcePlatformAndSourceJobIdIn" -> {
+                batchLookups.incrementAndGet();
+                events.add("batchLookup");
+                @SuppressWarnings("unchecked")
+                Collection<String> keys = (Collection<String>) args[2];
+                yield keys.stream().map(store::get).filter(java.util.Objects::nonNull).toList();
+            }
+            case "countByUserId" -> (long) store.size();
+            case "save" -> {
+                singleSaves.incrementAndGet();
+                yield args[0];
+            }
+            case "saveAll" -> {
+                batchSaves.incrementAndGet();
+                events.add("saveAll");
+                @SuppressWarnings("unchecked")
+                Iterable<JobDescription> items = (Iterable<JobDescription>) args[0];
+                List<JobDescription> saved = new ArrayList<>();
+                for (JobDescription job : items) {
+                    if (job.getId() == null) ReflectionTestUtils.setField(job, "id", seq.incrementAndGet());
+                    store.put(job.getSourceJobId(), job);
+                    saved.add(job);
+                }
+                yield saved;
+            }
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+
+        AppUserRepository userRepo = proxy(AppUserRepository.class, (ignored, method, args) -> switch (method.getName()) {
+            case "findByIdForUpdate" -> {
+                events.add("lockUser");
+                yield Optional.of(user);
+            }
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) {
+                events.add("txBegin");
+                return new SimpleTransactionStatus();
+            }
+            @Override public void commit(TransactionStatus status) {
+                events.add("txCommit");
+            }
+            @Override public void rollback(TransactionStatus status) {
+                events.add("txRollback");
+            }
+        };
+
+        SemanticEmbeddingService embeddingService = new SemanticEmbeddingService(
+                SemanticEmbeddingTestSupport.model(text -> new float[]{1.0f, 0.0f, 0.0f}),
+                SemanticEmbeddingTestSupport.properties(3)) {
+            @Override
+            public void refreshJobs(List<JobDescription> jobs) {
+                events.add("embed:" + jobs.size());
+                super.refreshJobs(jobs);
+            }
+        };
+
+        JobDescriptionService batchService = new JobDescriptionService(
+                batchRepo, fixedCurrentUser(user), userRepo, embeddingService, null, 200,
+                java.time.Clock.systemUTC(), txManager);
+
+        List<JobCaptureRequest> batch = List.of(
+                requestFor("exist-1"),
+                requestFor("new-1"),
+                requestFor("exist-2"),
+                requestFor("new-2"),
+                requestFor("new-3")
+        );
+        ListingCaptureResult result = batchService.captureListings(batch, "在校生");
+
+        assertEquals(5, result.saved().size());
+        assertEquals(0, singleLookups.get(), "must not perform N+1 per-item lookups");
+        assertEquals(0, singleSaves.get(), "must not perform N+1 per-item saves");
+        assertEquals(1, batchSaves.get(), "all refreshed and created rows save in one saveAll call");
+        assertEquals(2, batchLookups.get(), "one batch precheck lookup + one locked batch lookup");
+
+        int embedIndex = events.indexOf("embed:3");
+        int txBeginIndex = events.indexOf("txBegin");
+        int lockIndex = events.indexOf("lockUser");
+        assertTrue(embedIndex >= 0 && txBeginIndex > embedIndex && lockIndex > txBeginIndex,
+                "ONNX embeddings for the 3 new jobs must run before txBegin/lockUser: " + events);
+    }
+
+    private JobCaptureRequest requestFor(String sourceJobId) {
+        return new JobCaptureRequest(
+                "Java 后端工程师",
+                "示例科技",
+                "杭州",
+                "全职",
+                "负责后端开发 " + sourceJobId,
+                "Java、Spring Boot",
+                "boss",
+                "https://www.zhipin.com/job_detail/" + sourceJobId + ".html",
+                sourceJobId
+        );
     }
 
     private JobCaptureRequest request(String description) {

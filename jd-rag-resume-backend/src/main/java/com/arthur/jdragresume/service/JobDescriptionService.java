@@ -31,7 +31,10 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Locale;
 
@@ -92,7 +95,7 @@ public class JobDescriptionService {
     public PageResponse<JobDescriptionResponse> findAll(int page, int size, String keyword) {
         AppUser user = currentUserService.getCurrentUser();
         String safeKeyword = UserOwnedServiceSupport.normalizeKeyword(keyword);
-        var pageRequest = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        var pageRequest = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         return PageResponse.from(jobDescriptionRepository
                 .findByUserIdAndTitleContainingIgnoreCaseOrUserIdAndCompanyNameContainingIgnoreCase(
                         user.getId(),
@@ -256,51 +259,100 @@ public class JobDescriptionService {
      * never overwrites what the library already has for the same source job: a summary is less
      * than any posting already stored, so a known job only gets its last-seen time and collection filter refreshed.
      * New jobs are saved in order until the quota is reached; the rest are counted, not saved.
+     * Embeddings are computed outside the transaction and user row lock, consistent with {@link #create} and {@link #bulkImport}.
      */
-    @Transactional
     public ListingCaptureResult captureListings(List<JobCaptureRequest> listings, String collectionExperience) {
-        AppUser user = lockCurrentUser();
-        LocalDateTime now = LocalDateTime.now(clock);
-        long count = jobDescriptionRepository.countByUserId(user.getId());
-        List<ListingCaptureResult.Saved> saved = new ArrayList<>();
-        List<JobDescription> created = new ArrayList<>();
-        int notSaved = 0;
+        AppUser precheckUser = currentUserService.getCurrentUser();
+        List<NormalizedListing> uniqueListings = new ArrayList<>();
+        Map<String, Set<String>> idsByPlatform = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();
         for (JobCaptureRequest request : listings) {
             String sourcePlatform = normalizeSourcePlatform(request.sourcePlatform());
             String sourceJobId = normalizeSourceJobId(request.sourceJobId());
-            if (!seen.add(sourcePlatform + ":" + sourceJobId)) {
+            String key = sourcePlatform + ":" + sourceJobId;
+            if (!seen.add(key)) {
                 continue;
             }
-            var existing = jobDescriptionRepository.findByUserIdAndSourcePlatformAndSourceJobId(
-                    user.getId(), sourcePlatform, sourceJobId);
-            if (existing.isPresent()) {
-                saved.add(refreshExistingListing(existing.get(), collectionExperience, now));
-                continue;
-            }
-            if (count >= maxJobDescriptionsPerUser) {
-                notSaved++;
-                continue;
-            }
-            created.add(buildNewListing(user, sourcePlatform, sourceJobId, request, collectionExperience, now));
-            count++;
+            uniqueListings.add(new NormalizedListing(sourcePlatform, sourceJobId, key, request));
+            idsByPlatform.computeIfAbsent(sourcePlatform, ignored -> new LinkedHashSet<>()).add(sourceJobId);
         }
-        // One batch embedding call for every new summary, as bulkImport does.
-        semanticEmbeddingService.refreshJobs(created);
-        for (JobDescription jobDescription : created) {
-            saved.add(new ListingCaptureResult.Saved(JobDescriptionResponse.from(jobDescriptionRepository.save(jobDescription)), false));
+        if (uniqueListings.isEmpty()) {
+            return new ListingCaptureResult(List.of(), 0, false, maxJobDescriptionsPerUser);
         }
-        return new ListingCaptureResult(saved, notSaved, notSaved > 0, maxJobDescriptionsPerUser);
+
+        Map<String, JobDescription> preExistingByKey = batchFindExisting(precheckUser.getId(), idsByPlatform);
+        long precheckCount = jobDescriptionRepository.countByUserId(precheckUser.getId());
+        LocalDateTime preNow = LocalDateTime.now(clock);
+        Map<String, JobDescription> preparedNew = new LinkedHashMap<>();
+        for (NormalizedListing item : uniqueListings) {
+            if (preExistingByKey.containsKey(item.key()) || precheckCount >= maxJobDescriptionsPerUser) {
+                continue;
+            }
+            preparedNew.put(item.key(), buildNewListing(
+                    precheckUser, item.sourcePlatform(), item.sourceJobId(), item.request(), collectionExperience, preNow));
+            precheckCount++;
+        }
+        // Compute ONNX embeddings in one batch outside any DB transaction or user row lock.
+        semanticEmbeddingService.refreshJobs(new ArrayList<>(preparedNew.values()));
+
+        return UserOwnedServiceSupport.inTransaction(transactionTemplate, () -> {
+            AppUser user = UserOwnedServiceSupport.lockUser(appUserRepository, precheckUser.getId());
+            LocalDateTime now = LocalDateTime.now(clock);
+            Map<String, JobDescription> existingByKey = batchFindExisting(user.getId(), idsByPlatform);
+            long count = jobDescriptionRepository.countByUserId(user.getId());
+            List<JobDescription> toSave = new ArrayList<>();
+            List<Boolean> existingFlags = new ArrayList<>();
+            int notSaved = 0;
+            for (NormalizedListing item : uniqueListings) {
+                JobDescription existing = existingByKey.get(item.key());
+                if (existing != null) {
+                    existing.setLastSeenAt(now);
+                    existing.setCollectionExperience(collectionExperience);
+                    toSave.add(existing);
+                    existingFlags.add(true);
+                    continue;
+                }
+                if (count >= maxJobDescriptionsPerUser) {
+                    notSaved++;
+                    continue;
+                }
+                JobDescription created = preparedNew.get(item.key());
+                if (created == null) {
+                    created = buildNewListing(user, item.sourcePlatform(), item.sourceJobId(),
+                            item.request(), collectionExperience, now);
+                    semanticEmbeddingService.refresh(created);
+                } else {
+                    created.setUser(user);
+                    created.setLastSeenAt(now);
+                }
+                toSave.add(created);
+                existingFlags.add(false);
+                count++;
+            }
+            List<JobDescription> persisted = toSave.isEmpty() ? List.of() : jobDescriptionRepository.saveAll(toSave);
+            List<ListingCaptureResult.Saved> saved = new ArrayList<>(persisted.size());
+            for (int i = 0; i < persisted.size(); i++) {
+                saved.add(new ListingCaptureResult.Saved(JobDescriptionResponse.from(persisted.get(i)), existingFlags.get(i)));
+            }
+            return new ListingCaptureResult(saved, notSaved, notSaved > 0, maxJobDescriptionsPerUser);
+        });
     }
 
-    private ListingCaptureResult.Saved refreshExistingListing(
-            JobDescription jobDescription,
-            String collectionExperience,
-            LocalDateTime now
-    ) {
-        jobDescription.setLastSeenAt(now);
-        jobDescription.setCollectionExperience(collectionExperience);
-        return new ListingCaptureResult.Saved(JobDescriptionResponse.from(jobDescriptionRepository.save(jobDescription)), true);
+    private Map<String, JobDescription> batchFindExisting(Long userId, Map<String, Set<String>> idsByPlatform) {
+        Map<String, JobDescription> byKey = new LinkedHashMap<>();
+        idsByPlatform.forEach((platform, sourceIds) -> {
+            if (sourceIds.isEmpty()) {
+                return;
+            }
+            for (JobDescription job : jobDescriptionRepository
+                    .findByUserIdAndSourcePlatformAndSourceJobIdIn(userId, platform, sourceIds)) {
+                byKey.put(platform + ":" + job.getSourceJobId(), job);
+            }
+        });
+        return byKey;
+    }
+
+    private record NormalizedListing(String sourcePlatform, String sourceJobId, String key, JobCaptureRequest request) {
     }
 
     private JobDescription buildNewListing(

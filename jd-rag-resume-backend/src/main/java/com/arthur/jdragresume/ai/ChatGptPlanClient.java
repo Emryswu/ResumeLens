@@ -55,13 +55,13 @@ final class ChatGptPlanClient {
         } catch (BusinessException ex) {
             throw ex;
         } catch (HttpTimeoutException ex) {
-            throw new BusinessException("AI_TIMEOUT", "ChatGPT service timed out");
+            throw new BusinessException("AI_TIMEOUT", "ChatGPT service timed out", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("AI_REQUEST_INTERRUPTED", "AI request was interrupted");
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "AI request was interrupted", ex);
         } catch (Exception ex) {
             // Do not include request bodies, headers, credentials or provider payloads in errors.
-            throw new BusinessException("AI_REQUEST_ERROR", "failed to call ChatGPT service");
+            throw new BusinessException("AI_REQUEST_ERROR", "failed to call ChatGPT service", ex);
         }
     }
 

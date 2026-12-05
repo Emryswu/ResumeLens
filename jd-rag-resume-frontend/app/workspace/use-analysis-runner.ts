@@ -121,8 +121,19 @@ export function useAnalysisRunner({
   const [reportRetry, setReportRetry] = useState(0);
 
   const analysisRunSequence = useRef(0);
+  const mountedRef = useRef(true);
+  const pollAbortRef = useRef<AbortController | null>(null);
   // List rows carry no JD snapshot; opening one renders the detail fetched by id (see history-open.ts).
   const [openHistory] = useState(() => createHistoryOpener<Analysis>());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+    };
+  }, []);
 
   const clearReportFetchError = useCallback(() => {
     setReportFetchError(null);
@@ -164,13 +175,15 @@ export function useAnalysisRunner({
   ]);
 
   function beginAnalysisRun(resumeId: number, jobId: number) {
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
     const run = { generation: ++analysisRunSequence.current, resumeId, jobId };
     activeAnalysisRunRef.current = run;
     return run;
   }
 
   function isCurrentAnalysisRun(run: AnalysisRun) {
-    return activeAnalysisRunRef.current?.generation === run.generation;
+    return mountedRef.current && activeAnalysisRunRef.current?.generation === run.generation;
   }
 
   function acceptAnalysisProgress(next: Analysis, run: AnalysisRun) {
@@ -181,21 +194,29 @@ export function useAnalysisRunner({
   }
 
   async function waitForAnalysis(initial: Analysis, run: AnalysisRun) {
-    const { analysis: current, timedOut, cancelled } = await pollAnalysisUntilSettled(initial, {
-      timeoutMs: analysisPollTimeoutMs(aiStatus?.pendingTimeoutMinutes),
-      fetchById: (id) => apiRequest<Analysis>(`/api/analysis-histories/${id}`),
-      shouldContinue: () => isCurrentAnalysisRun(run),
-      onProgress: (next) => acceptAnalysisProgress(next, run),
-    });
+    const controller = new AbortController();
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = controller;
+    try {
+      const { analysis: current, timedOut, cancelled } = await pollAnalysisUntilSettled(initial, {
+        timeoutMs: analysisPollTimeoutMs(aiStatus?.pendingTimeoutMinutes),
+        fetchById: (id, signal) => apiRequest<Analysis>(`/api/analysis-histories/${id}`, { signal }),
+        signal: controller.signal,
+        shouldContinue: () => isCurrentAnalysisRun(run),
+        onProgress: (next) => acceptAnalysisProgress(next, run),
+      });
 
-    if (cancelled || !isCurrentAnalysisRun(run)) return null;
-    activeAnalysisRunRef.current = null;
-    if (timedOut) {
-      setNotice("分析仍在后台运行，可稍后在历史记录中查看结果");
+      if (cancelled || !isCurrentAnalysisRun(run)) return null;
+      activeAnalysisRunRef.current = null;
+      if (timedOut) {
+        setNotice("分析仍在后台运行，可稍后在历史记录中查看结果");
+        return current;
+      }
+      if (current.status === "FAILED") throw new Error(current.summary || "AI 分析失败");
       return current;
+    } finally {
+      if (pollAbortRef.current === controller) pollAbortRef.current = null;
     }
-    if (current.status === "FAILED") throw new Error(current.summary || "AI 分析失败");
-    return current;
   }
 
   /**
@@ -227,7 +248,7 @@ export function useAnalysisRunner({
         reportRequestError(reason, "AI 分析失败");
       }
     } finally {
-      setBusy("");
+      if (mountedRef.current) setBusy("");
     }
   }
 
@@ -298,7 +319,7 @@ export function useAnalysisRunner({
         reportRequestError(reason, "示例流程失败");
       }
     } finally {
-      setBusy("");
+      if (mountedRef.current) setBusy("");
     }
   }
 
@@ -365,7 +386,7 @@ export function useAnalysisRunner({
         reportRequestError(reason, "Top N 分析失败");
       }
     } finally {
-      setBusy("");
+      if (mountedRef.current) setBusy("");
     }
   }
 

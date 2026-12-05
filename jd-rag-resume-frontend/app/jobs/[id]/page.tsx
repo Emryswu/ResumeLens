@@ -2,114 +2,68 @@
 
 import { CircleAlert, CircleCheck, FileText, RotateCw, X } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppShell } from "../../components/AppShell";
 import { JobApplicationPanel } from "../../components/JobApplicationPanel";
 import { EmptyState, ErrorState, Skeleton } from "../../components/StateBlock";
+import { useEntityDetail } from "../../components/use-entity-detail";
 import { useSessionUser } from "../../components/use-session-user";
-import { apiRequest, visibleApiErrorMessage, type Job } from "../../lib/api";
-import { loadState } from "../../view-states";
+import type { Job } from "../../lib/api";
 import { workspaceHref } from "../../workspace-nav";
+
+const EMPTY_FORM = {
+  title: "",
+  companyName: "",
+  location: "",
+  employmentType: "全职",
+  description: "",
+  requirements: "",
+};
+
+function toJobForm(data: Job) {
+  return {
+    title: data.title || "",
+    companyName: data.companyName || "",
+    location: data.location || "",
+    employmentType: data.employmentType || "全职",
+    description: data.description || "",
+    requirements: data.requirements || "",
+  };
+}
 
 export default function JobDetailPage() {
   const { user, logout } = useSessionUser();
-  const params = useParams<{ id: string }>();
-  const router = useRouter();
-  const id = Number(params.id);
-  const [job, setJob] = useState<Job | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const [notice, setNotice] = useState("");
-  const validId = Number.isFinite(id) && id > 0;
-  const [form, setForm] = useState({
-    title: "",
-    companyName: "",
-    location: "",
-    employmentType: "全职",
-    description: "",
-    requirements: "",
+  const {
+    rawId,
+    validId,
+    entity: job,
+    editing,
+    setEditing,
+    busy,
+    loadError,
+    toastError,
+    notice,
+    form,
+    setForm,
+    view,
+    load,
+    save,
+    remove,
+    cancelEdit,
+    clearMessages,
+  } = useEntityDetail<Job, typeof EMPTY_FORM>({
+    endpoint: "/api/job-descriptions",
+    invalidIdMessage: "无效的职位 ID",
+    loadErrorMessage: "加载职位失败",
+    savedNotice: "职位已更新",
+    confirmDeleteMessage: (id) => `确认删除职位 #${id}？`,
+    listHref: workspaceHref("jobs"),
+    emptyForm: EMPTY_FORM,
+    toForm: toJobForm,
   });
-
-  const load = useCallback(async () => {
-    if (!Number.isFinite(id) || id <= 0) {
-      setLoadError("无效的职位 ID");
-      return;
-    }
-    setBusy("load");
-    setError("");
-    setLoadError("");
-    try {
-      const data = await apiRequest<Job>(`/api/job-descriptions/${id}`);
-      setJob(data);
-      setForm({
-        title: data.title || "",
-        companyName: data.companyName || "",
-        location: data.location || "",
-        employmentType: data.employmentType || "全职",
-        description: data.description || "",
-        requirements: data.requirements || "",
-      });
-    } catch (reason) {
-      const message = visibleApiErrorMessage(reason, "加载职位失败");
-      if (message == null) return;
-      setLoadError(message);
-    } finally {
-      setBusy("");
-    }
-  }, [id]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setBusy("save");
-    setError("");
-    try {
-      const updated = await apiRequest<Job>(`/api/job-descriptions/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(form),
-      });
-      setJob(updated);
-      setEditing(false);
-      setNotice("职位已更新");
-    } catch (reason) {
-      const message = visibleApiErrorMessage(reason, "更新失败");
-      if (message == null) return;
-      setError(message);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function remove() {
-    if (!window.confirm(`确认删除职位 #${id}？`)) return;
-    setBusy("delete");
-    setError("");
-    try {
-      await apiRequest<void>(`/api/job-descriptions/${id}`, { method: "DELETE" });
-      router.replace(workspaceHref("jobs"));
-    } catch (reason) {
-      const message = visibleApiErrorMessage(reason, "删除失败");
-      if (message == null) return;
-      setError(message);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  // A failed refresh keeps the 职位 on screen and reports in the toast; with nothing loaded the page shows the retry.
-  const view = loadState({ hasData: !!job, loading: busy === "load" || !loadError, error: loadError });
-  const toastError = error || (job ? loadError : "");
 
   return (
     <AppShell
-      title={job ? job.title : `职位 #${params.id}`}
+      title={job ? job.title : `职位 #${rawId}`}
       activeView="jobs"
       back={{ href: workspaceHref("jobs"), label: "职位库" }}
       user={user}
@@ -136,7 +90,7 @@ export default function JobDetailPage() {
         <div className={`toast ${toastError ? "error" : "success"}`} role={toastError ? "alert" : "status"}>
           {toastError ? <CircleAlert size={20} aria-hidden="true" /> : <CircleCheck size={20} aria-hidden="true" />}
           {toastError || notice}
-          <button type="button" aria-label="关闭通知" onClick={() => { setError(""); setLoadError(""); setNotice(""); }}><X size={18} aria-hidden="true" /></button>
+          <button type="button" aria-label="关闭通知" onClick={clearMessages}><X size={18} aria-hidden="true" /></button>
         </div>
       )}
 
@@ -191,17 +145,7 @@ export default function JobDetailPage() {
           <label>任职要求<textarea rows={6} value={form.requirements} onChange={(e) => setForm({ ...form, requirements: e.target.value })} /></label>
           <div className="form-actions">
             <button className="secondary" disabled={busy === "save"}>{busy === "save" ? "保存中…" : "保存修改"}</button>
-            <button className="ghost" type="button" onClick={() => {
-              setEditing(false);
-              setForm({
-                title: job.title || "",
-                companyName: job.companyName || "",
-                location: job.location || "",
-                employmentType: job.employmentType || "全职",
-                description: job.description || "",
-                requirements: job.requirements || "",
-              });
-            }}>取消</button>
+            <button className="ghost" type="button" onClick={cancelEdit}>取消</button>
           </div>
         </form>
       )}

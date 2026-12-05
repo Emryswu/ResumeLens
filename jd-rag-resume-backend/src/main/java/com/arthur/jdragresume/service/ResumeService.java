@@ -30,6 +30,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -40,6 +43,12 @@ import org.slf4j.LoggerFactory;
 public class ResumeService {
     private static final Logger log = LoggerFactory.getLogger(ResumeService.class);
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("pdf", "doc", "docx", "txt", "md");
+    private static final byte[] PDF_MAGIC = new byte[] {'%', 'P', 'D', 'F', '-'};
+    private static final byte[] DOCX_MAGIC = new byte[] {'P', 'K', 0x03, 0x04};
+    private static final byte[] DOC_OLE2_MAGIC = new byte[] {
+            (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1
+    };
+    private static final byte[] RTF_MAGIC = new byte[] {'{', '\\', 'r', 't', 'f'};
 
     private final ResumeRepository resumeRepository;
     private final ResumeChunkRepository resumeChunkRepository;
@@ -142,7 +151,7 @@ public class ResumeService {
     public PageResponse<ResumeResponse> findAll(int page, int size, String keyword) {
         AppUser user = currentUserService.getCurrentUser();
         String safeKeyword = UserOwnedServiceSupport.normalizeKeyword(keyword);
-        var pageRequest = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        var pageRequest = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         return PageResponse.from(resumeRepository
                 .findByUserIdAndTitleContainingIgnoreCaseOrUserIdAndCandidateNameContainingIgnoreCase(
                         user.getId(),
@@ -216,7 +225,57 @@ public class ResumeService {
         if (!ALLOWED_EXTENSIONS.contains(extension)) {
             throw new BusinessException("UNSUPPORTED_FILE_TYPE", "only PDF, DOC, DOCX, TXT and MD files are supported");
         }
+        validateMagicBytes(file, extension);
         return new UploadMetadata(originalFileName, contentType, extension);
+    }
+
+    private void validateMagicBytes(MultipartFile file, String extension) {
+        try (InputStream input = file.getInputStream()) {
+            boolean matches = switch (extension) {
+                case "pdf" -> startsWithMagic(input, PDF_MAGIC);
+                case "docx" -> startsWithMagic(input, DOCX_MAGIC);
+                case "doc" -> startsWithAnyMagic(input, DOC_OLE2_MAGIC, RTF_MAGIC);
+                case "txt", "md" -> isPlainTextContent(input);
+                default -> false;
+            };
+            if (!matches) {
+                throw new BusinessException("UNSUPPORTED_FILE_TYPE", "uploaded file content does not match its extension");
+            }
+        } catch (IOException ex) {
+            throw new BusinessException(
+                    "RESUME_PARSE_FAILED",
+                    "无法读取简历文件内容，请确认文件未损坏或加密，也可以直接粘贴简历正文",
+                    ex
+            );
+        }
+    }
+
+    private static boolean startsWithMagic(InputStream input, byte[] magic) throws IOException {
+        byte[] header = input.readNBytes(magic.length);
+        return Arrays.equals(header, magic);
+    }
+
+    private static boolean startsWithAnyMagic(InputStream input, byte[] first, byte[] second) throws IOException {
+        byte[] header = input.readNBytes(Math.max(first.length, second.length));
+        return startsWithPrefix(header, first) || startsWithPrefix(header, second);
+    }
+
+    private static boolean startsWithPrefix(byte[] header, byte[] prefix) {
+        return header.length >= prefix.length && Arrays.equals(header, 0, prefix.length, prefix, 0, prefix.length);
+    }
+
+    private static boolean isPlainTextContent(InputStream input) throws IOException {
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            for (int i = 0; i < read; i++) {
+                byte b = buffer[i];
+                if ((b >= 0 && b < 0x20 && b != '\t' && b != '\n' && b != '\r' && b != '\f') || b == 0x7F) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private Resume buildUploadedResume(
@@ -273,7 +332,7 @@ public class ResumeService {
                 }
                 // 原始异常此前被整个吞掉：磁盘满、权限不足、路径不可写在日志里毫无痕迹
                 log.error("Failed to store resume file for user {} at {}: {}", user.getId(), storedLocation, LogSafe.describe(ex));
-                throw new BusinessException("FILE_SAVE_FAILED", "failed to save resume file");
+                throw new BusinessException("FILE_SAVE_FAILED", "failed to save resume file", ex);
             }
         });
     }

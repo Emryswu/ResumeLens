@@ -55,7 +55,7 @@ public class LocalChatGptModels {
             }
             return new Catalog(true, data.required("connected").asBoolean(), List.copyOf(models));
         } catch (IOException | IllegalArgumentException ex) {
-            throw new BusinessException("AI_AUTH_FAILED", "Invalid response from local authorization helper");
+            throw new BusinessException("AI_AUTH_FAILED", "Invalid response from local authorization helper", ex);
         }
     }
 
@@ -127,9 +127,9 @@ public class LocalChatGptModels {
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("AI_REQUEST_INTERRUPTED", "Local ChatGPT authorization interrupted");
+            throw new BusinessException("AI_REQUEST_INTERRUPTED", "Local ChatGPT authorization interrupted", ex);
         } catch (Exception ex) {
-            throw new BusinessException("AI_AUTH_FAILED", "Could not run local ChatGPT authorization helper");
+            throw new BusinessException("AI_AUTH_FAILED", "Could not run local ChatGPT authorization helper", ex);
         } finally {
             if (process != null) process.destroyForcibly();
         }

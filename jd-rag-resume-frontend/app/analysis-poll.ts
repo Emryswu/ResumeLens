@@ -1,4 +1,4 @@
-import type { Analysis, AnalysisSummary } from "./lib/api";
+import { ApiError, isAuthSessionChangedError, type Analysis, type AnalysisSummary } from "./lib/api.ts";
 
 export type AnalysisPollResult = {
   analysis: Analysis;
@@ -30,33 +30,81 @@ export function mergeLatestAnalysisSummaries(
   return [...latest.values()];
 }
 
+const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
+
+function isRetryablePollError(reason: unknown): boolean {
+  if (isAuthSessionChangedError(reason)) return false;
+  if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500 && reason.status !== 408 && reason.status !== 429) {
+    return false;
+  }
+  return true;
+}
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      resolve();
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function pollAnalysisUntilSettled(
   initial: Analysis,
   options: {
-    fetchById: (id: number) => Promise<Analysis>;
+    fetchById: (id: number, signal?: AbortSignal) => Promise<Analysis>;
     timeoutMs: number;
     now?: () => number;
-    sleep?: (ms: number) => Promise<void>;
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
     onProgress?: (current: Analysis) => void;
     shouldContinue?: () => boolean;
+    signal?: AbortSignal;
+    maxConsecutiveErrors?: number;
   },
 ): Promise<AnalysisPollResult> {
   let current = initial;
-  options.onProgress?.(current);
   const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? defaultSleep;
+  const maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_ERRORS);
+  const isCancelled = () => Boolean(options.signal?.aborted) || (options.shouldContinue ? !options.shouldContinue() : false);
+
+  if (isCancelled()) {
+    return { analysis: current, timedOut: false, cancelled: true };
+  }
+  options.onProgress?.(current);
   const deadline = now() + options.timeoutMs;
+  let consecutiveErrors = 0;
 
   while (current.status === "PENDING" && now() < deadline) {
-    if (options.shouldContinue && !options.shouldContinue()) {
+    if (isCancelled()) {
       return { analysis: current, timedOut: false, cancelled: true };
     }
-    await sleep(pollIntervalMs(deadline - now()));
-    if (options.shouldContinue && !options.shouldContinue()) {
+    await sleep(pollIntervalMs(deadline - now()), options.signal);
+    if (isCancelled()) {
       return { analysis: current, timedOut: false, cancelled: true };
     }
-    current = await options.fetchById(current.id);
-    options.onProgress?.(current);
+    try {
+      current = await options.fetchById(current.id, options.signal);
+      consecutiveErrors = 0;
+      if (isCancelled()) {
+        return { analysis: current, timedOut: false, cancelled: true };
+      }
+      options.onProgress?.(current);
+    } catch (reason) {
+      if (isCancelled()) {
+        return { analysis: current, timedOut: false, cancelled: true };
+      }
+      consecutiveErrors += 1;
+      if (!isRetryablePollError(reason) || consecutiveErrors >= maxConsecutiveErrors) {
+        throw reason;
+      }
+    }
   }
 
   return {

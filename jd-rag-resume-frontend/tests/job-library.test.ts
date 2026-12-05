@@ -11,6 +11,8 @@ const cache = join(root, "node_modules/.cache/job-library-test", String(process.
 mkdirSync(cache, { recursive: true });
 const link = join(cache, "Link.mjs");
 writeFileSync(link, 'import {createElement} from "react"; export default function Link(props) { return createElement("a", props); }');
+const navigation = join(cache, "Navigation.mjs");
+writeFileSync(navigation, 'const router = { replace() {} }; export function useRouter() { return router; }');
 
 // Compile the real page and its components, replacing only Next's navigation wrapper.
 const compiled = new Map<string, string>();
@@ -24,6 +26,7 @@ function compile(source: string): string {
   });
   const output = outputText.replace(/from "([^"]+)"/g, (statement, specifier: string) => {
     if (specifier === "next/link") return `from "${pathToFileURL(link).href}"`;
+    if (specifier === "next/navigation") return `from "${pathToFileURL(navigation).href}"`;
     if (!specifier.startsWith(".")) return statement;
     const base = resolve(dirname(source), specifier);
     const dependency = [base, `${base}.ts`, `${base}.tsx`].find(existsSync);

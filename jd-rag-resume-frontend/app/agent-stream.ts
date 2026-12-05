@@ -334,7 +334,7 @@ export function agentChatReducer(state: AgentChatState, action: AgentChatAction)
   }
 }
 
-export function displayAgentAnswer(content: string): string {
+function displayAgentAnswer(content: string): string {
   const fallback = "查询结果已保留，请在处理过程中查看；本轮未能生成完整回答。";
   if (content.includes('"untrusted_data"')) return fallback;
   try {

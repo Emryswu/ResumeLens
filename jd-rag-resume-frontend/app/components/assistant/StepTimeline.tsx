@@ -29,7 +29,7 @@ const NO_RESULT: Partial<Record<StepStatus, string>> = {
   reporting: "已把插件的结果交给服务端，等待它处理",
 };
 
-export const PROCESS_DRAWER_ID = "process-drawer";
+const PROCESS_DRAWER_ID = "process-drawer";
 
 /**
  * The tools one turn called. While the turn runs, the steps show live; once the answer is in, they fold into one

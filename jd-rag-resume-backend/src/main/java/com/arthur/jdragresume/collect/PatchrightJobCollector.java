@@ -76,7 +76,7 @@ public class PatchrightJobCollector implements JobCollector {
             throw new BusinessException("PATCHRIGHT_TIMEOUT", "独立浏览器采集超时，已请求停止");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("PATCHRIGHT_INTERRUPTED", "独立浏览器采集被中断");
+            throw new BusinessException("PATCHRIGHT_INTERRUPTED", "独立浏览器采集被中断", ex);
         } finally {
             if (previous == null || "running".equals(previous.path("status").asText())) request("POST", "/tasks/" + taskId + "/cancel", Map.of());
         }
@@ -104,10 +104,10 @@ public class PatchrightJobCollector implements JobCollector {
             if (response.body().length() > 200_000) throw new BusinessException("PATCHRIGHT_REPORT_INVALID", "独立浏览器返回结果过大");
             return json.readTree(response.body());
         } catch (java.io.IOException ex) {
-            throw new BusinessException("PATCHRIGHT_UNAVAILABLE", "无法连接独立浏览器服务，请先启动本地采集服务");
+            throw new BusinessException("PATCHRIGHT_UNAVAILABLE", "无法连接独立浏览器服务，请先启动本地采集服务", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("PATCHRIGHT_INTERRUPTED", "独立浏览器请求被中断");
+            throw new BusinessException("PATCHRIGHT_INTERRUPTED", "独立浏览器请求被中断", ex);
         }
     }
 }

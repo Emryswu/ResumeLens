@@ -28,11 +28,16 @@ const { act, createElement, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 
 async function loadHook() {
-  const source = readFileSync(join(root, "app/workspace/use-saved-jobs.ts"), "utf8")
-    .replace('"../workspace-bookmarks"', JSON.stringify(pathToFileURL(join(root, "app/workspace-bookmarks.ts")).href));
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
   const dir = join(root, "node_modules/.cache/use-saved-jobs-test");
   mkdirSync(dir, { recursive: true });
+  const storageSource = readFileSync(join(root, "app/safe-storage.ts"), "utf8");
+  const storageJs = ts.transpileModule(storageSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const storageFile = join(dir, `safe-storage-${process.pid}.mjs`);
+  writeFileSync(storageFile, storageJs);
+  const source = readFileSync(join(root, "app/workspace/use-saved-jobs.ts"), "utf8")
+    .replace('"../safe-storage"', JSON.stringify(pathToFileURL(storageFile).href))
+    .replace('"../workspace-bookmarks"', JSON.stringify(pathToFileURL(join(root, "app/workspace-bookmarks.ts")).href));
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
   const file = join(dir, `use-saved-jobs-${process.pid}.mjs`);
   writeFileSync(file, outputText);
   return (await import(pathToFileURL(file).href)).useSavedJobs;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { User } from "../lib/api";
+import { readStorageItem, writeStorageItem } from "../safe-storage";
 import { bookmarkKey, parseBookmarks } from "../workspace-bookmarks";
 
 // A loaded list remembers whose bookmarks it holds. Right after an account switch the previous account's list is
@@ -25,8 +26,7 @@ export function useSavedJobs(user: User | null, setError: Dispatch<SetStateActio
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (!user) { setLoaded(null); return; }
-      try { setLoaded({ owner: user.id, ids: parseBookmarks(localStorage.getItem(bookmarkKey(user.id))) }); }
-      catch { setLoaded({ owner: user.id, ids: [] }); }
+      setLoaded({ owner: user.id, ids: parseBookmarks(readStorageItem(bookmarkKey(user.id))) });
     }, 0);
     return () => window.clearTimeout(timer);
   }, [setLoaded, user]);
@@ -37,13 +37,10 @@ export function useSavedJobs(user: User | null, setError: Dispatch<SetStateActio
   const toggleBookmark = useCallback((id: number) => {
     if (!user) return;
     const key = bookmarkKey(user.id);
-    let next: number[];
-    try {
-      // This account's list may not be loaded yet: read it from storage rather than reuse another account's.
-      const current = idsFor(loadedRef.current, user.id) ?? parseBookmarks(localStorage.getItem(key));
-      next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
+    // This account's list may not be loaded yet: read it from storage rather than reuse another account's.
+    const current = idsFor(loadedRef.current, user.id) ?? parseBookmarks(readStorageItem(key));
+    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+    if (!writeStorageItem(key, JSON.stringify(next))) {
       setError("浏览器无法保存收藏，请检查存储权限后重试");
       return;
     }

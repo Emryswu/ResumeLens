@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
 const test = require("node:test");
 
 const hook = require("../src/boss-api-hook.js");
@@ -62,7 +64,7 @@ test("fetch: the page's own list request is copied, and the page still reads the
   assert.equal(await response.text(), BODY);
   assert.deepEqual(calls, [[LIST_URL, init]]);
   await settle();
-  assert.deepEqual(drain(win), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+  assert.deepEqual(structuredClone(drain(win)), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
   assert.deepEqual(drain(win), [], "draining empties the buffer");
 });
 
@@ -163,7 +165,7 @@ test("stop restores fetch and XHR, clears buffered responses and permits another
   capture.stop(); // A stale cleanup must not stop the new task.
   await win.fetch(LIST_URL);
   await settle();
-  assert.deepEqual(drain(win), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+  assert.deepEqual(structuredClone(drain(win)), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
 });
 
 test("responses already in flight cannot refill the buffer after stop", async () => {
@@ -223,4 +225,103 @@ test("stopping leaves the page's later wrappers intact but disables capture thro
   xhr.respond(BODY);
   await settle();
   assert.deepEqual(capture.drain(), []);
+});
+
+test("malicious page pre-defining globalThis[BUFFER_KEY] cannot spoof or block the hook", async (t) => {
+  const spoofed = {
+    drain: () => [{ path: "/wapi/zpgeek/search/joblist.json", body: JSON.stringify({ spoofed: true }) }],
+    stop() {},
+  };
+
+  // 1. Pre-defined writable/configurable property on globalThis when boss-api-hook.js executes in page world
+  const { win, calls } = fakeWindow({ "/wapi/": BODY });
+  win.URL = URL;
+  win[hook.BUFFER_KEY] = spoofed;
+  const context = vm.createContext(win);
+  vm.runInContext(fs.readFileSync(require.resolve("../src/boss-api-hook.js"), "utf8"), context);
+
+  const descriptor = Object.getOwnPropertyDescriptor(win, hook.BUFFER_KEY);
+  assert.equal(descriptor.configurable, false);
+  assert.equal(descriptor.enumerable, false);
+  assert.notEqual(win[hook.BUFFER_KEY], spoofed);
+
+  await win.fetch(LIST_URL);
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(structuredClone(drain(win)), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+
+  // Post-install overwrite, deletion, and redefinition by page scripts fail.
+  assert.throws(() => { "use strict"; win[hook.BUFFER_KEY] = spoofed; }, TypeError);
+  assert.throws(() => { "use strict"; delete win[hook.BUFFER_KEY]; }, TypeError);
+  assert.throws(() => Object.defineProperty(win, hook.BUFFER_KEY, { value: spoofed }), TypeError);
+
+  win[hook.BUFFER_KEY].stop();
+  assert.equal(win[hook.BUFFER_KEY], undefined);
+
+  // 2. Pre-defined configurable value (non-writable) & throwing getter still allow install(), stop(), and re-install().
+  const { win: lockedPreWin } = fakeWindow({ "/wapi/": BODY });
+  Object.defineProperty(lockedPreWin, hook.BUFFER_KEY, {
+    configurable: true,
+    writable: false,
+    value: spoofed,
+  });
+  hook.install(lockedPreWin);
+  await lockedPreWin.fetch(LIST_URL);
+  await settle();
+  assert.deepEqual(drain(lockedPreWin), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+  lockedPreWin[hook.BUFFER_KEY].stop();
+  assert.equal(lockedPreWin[hook.BUFFER_KEY], undefined);
+  hook.install(lockedPreWin);
+  await lockedPreWin.fetch(LIST_URL);
+  await settle();
+  assert.deepEqual(drain(lockedPreWin), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+
+  const { win: getterWin } = fakeWindow({ "/wapi/": BODY });
+  Object.defineProperty(getterWin, hook.BUFFER_KEY, {
+    configurable: true,
+    get() { throw new Error("malicious getter"); },
+  });
+  hook.install(getterWin);
+  await getterWin.fetch(LIST_URL);
+  await settle();
+  assert.deepEqual(drain(getterWin), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+
+  // 3. Prototype-chain poisoning cannot spoof install() or re-appear after stop().
+  t.after(() => { delete Object.prototype[hook.BUFFER_KEY]; });
+  Object.defineProperty(Object.prototype, hook.BUFFER_KEY, {
+    configurable: true,
+    value: spoofed,
+  });
+  const { win: protoWin } = fakeWindow({ "/wapi/": BODY });
+  hook.install(protoWin);
+  await protoWin.fetch(LIST_URL);
+  await settle();
+  assert.deepEqual(drain(protoWin), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+  protoWin[hook.BUFFER_KEY].stop();
+  assert.equal(protoWin[hook.BUFFER_KEY], undefined);
+
+  // 4. Pre-defined non-configurable, writable slot is replaced and locked non-writable.
+  const { win: writableLockedWin } = fakeWindow({ "/wapi/": BODY });
+  Object.defineProperty(writableLockedWin, hook.BUFFER_KEY, {
+    configurable: false,
+    writable: true,
+    value: spoofed,
+  });
+  hook.install(writableLockedWin);
+  assert.notEqual(writableLockedWin[hook.BUFFER_KEY], spoofed);
+  assert.equal(Object.getOwnPropertyDescriptor(writableLockedWin, hook.BUFFER_KEY).writable, false);
+  await writableLockedWin.fetch(LIST_URL);
+  await settle();
+  assert.deepEqual(drain(writableLockedWin), [{ path: "/wapi/zpgeek/search/joblist.json", body: BODY }]);
+
+  // 5. Pre-defined non-configurable, non-writable slot exits safely without wrapping fetch/XHR.
+  const { win: frozenSlotWin } = fakeWindow({ "/wapi/": BODY });
+  const originalFetch = frozenSlotWin.fetch;
+  Object.defineProperty(frozenSlotWin, hook.BUFFER_KEY, {
+    configurable: false,
+    writable: false,
+    value: spoofed,
+  });
+  assert.doesNotThrow(() => hook.install(frozenSlotWin));
+  assert.equal(frozenSlotWin.fetch, originalFetch);
 });

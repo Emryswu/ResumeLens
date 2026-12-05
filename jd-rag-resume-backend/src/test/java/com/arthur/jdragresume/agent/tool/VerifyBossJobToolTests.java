@@ -172,4 +172,64 @@ class VerifyBossJobToolTests {
                 assertThrows(BusinessException.class, () -> tool.resume(arguments(), null, context)).getCode());
         verify(jobs, never()).capture(any());
     }
+
+    @Test
+    void preservesCityPrefixWhenDetailPageReturnsRawBossStreetAddress() {
+        String fullJd = "招聘本科 Java 后端实习生，每周到岗五天，参与 Spring Boot 服务开发。".repeat(3);
+        JobDescriptionResponse listing = new JobDescriptionResponse(17L, 1L, "Java 实习", "示例科技",
+                "杭州·余杭区·未来科技城", "实习", "在校生", "（BOSS 搜索列表摘要）", "本科",
+                "BOSS", URL, "abc123", null, null, "LISTING", null, null, null);
+        for (Map.Entry<String, String> sample : Map.of(
+                "余杭区文一西路969号阿里巴巴西溪园区", "杭州·余杭区文一西路969号阿里巴巴西溪园区",
+                "杭州余杭区文一西路969号", "杭州·余杭区文一西路969号",
+                "海创园B座4楼", "杭州·海创园B座4楼",
+                "杭州", "杭州·余杭区·未来科技城",
+                "杭州市余杭区文一西路969号", "杭州市余杭区文一西路969号"
+        ).entrySet()) {
+            reset(jobs);
+            when(jobs.findById(17L)).thenReturn(listing);
+            when(jobs.capture(any())).thenAnswer(inv -> {
+                JobCaptureRequest req = inv.getArgument(0);
+                JobDescriptionResponse saved = new JobDescriptionResponse(17L, 1L, req.title(), req.companyName(),
+                        req.location(), req.employmentType(), "在校生", req.description(), req.requirements(),
+                        "BOSS", URL, "abc123", null, null, "FULL", java.time.LocalDateTime.now(clock), null, null);
+                return new JobCaptureResponse(saved, true, true);
+            });
+            ObjectNode detail = report(fullJd);
+            ((ObjectNode) detail.path("task").path("jobs").get(0)).put("location", sample.getKey());
+            tool.resume(arguments(), detail, context);
+            var captor = org.mockito.ArgumentCaptor.forClass(JobCaptureRequest.class);
+            verify(jobs).capture(captor.capture());
+            assertEquals(sample.getValue(), captor.getValue().location(), sample.getKey());
+            assertEquals("杭州", com.arthur.jdragresume.agent.VerifyPriority.city(captor.getValue().location()),
+                    sample.getKey());
+        }
+    }
+
+    @Test
+    void normalizesMaxLengthStreetAddressWithoutExceedingLocationLimit() {
+        String fullJd = "招聘本科 Java 后端实习生，每周到岗五天，参与 Spring Boot 服务开发。".repeat(3);
+        JobDescriptionResponse listing = new JobDescriptionResponse(17L, 1L, "Java 实习", "示例科技",
+                "深圳·南山区·科技园", "实习", "在校生", "（BOSS 搜索列表摘要）", "本科",
+                "BOSS", URL, "abc123", null, null, "LISTING", null, null, null);
+        when(jobs.findById(17L)).thenReturn(listing);
+        when(jobs.capture(any())).thenAnswer(inv -> {
+            JobCaptureRequest req = inv.getArgument(0);
+            return new JobCaptureResponse(new JobDescriptionResponse(17L, 1L, req.title(), req.companyName(),
+                    req.location(), req.employmentType(), "在校生", req.description(), req.requirements(),
+                    "BOSS", URL, "abc123", null, null, "FULL", java.time.LocalDateTime.now(clock), null, null),
+                    true, true);
+        });
+        String raw80 = "南山区高新南一道".repeat(8); // 72 chars; adding "深圳·" -> 75, test exact 80 chars too
+        String max80 = "南山区".repeat(26) + "AB"; // 80 chars
+        ObjectNode detail = report(fullJd);
+        ((ObjectNode) detail.path("task").path("jobs").get(0)).put("location", max80);
+        tool.resume(arguments(), detail, context);
+        var captor = org.mockito.ArgumentCaptor.forClass(JobCaptureRequest.class);
+        verify(jobs).capture(captor.capture());
+        assertEquals(80, captor.getValue().location().length());
+        assertTrue(captor.getValue().location().startsWith("深圳·"));
+        assertEquals("深圳", com.arthur.jdragresume.agent.VerifyPriority.city(captor.getValue().location()));
+        assertTrue(raw80.length() < 80);
+    }
 }

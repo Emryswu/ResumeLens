@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class HardSkillRequirementTests {
     @ParameterizedTest
@@ -212,6 +213,12 @@ class HardSkillRequirementTests {
 
         assertEquals(List.of("Java"), coverage.missing());
         assertEquals(List.of("Redis"), coverage.preferred());
+    }
+
+    @Test
+    void aliasPatternsAreCachedAcrossCallsAndCases() {
+        assertSame(HardSkillRequirements.aliasPattern("Java"), HardSkillRequirements.aliasPattern("java"));
+        assertSame(HardSkillRequirements.aliasPattern("Spring Boot"), HardSkillRequirements.aliasPattern("spring boot"));
     }
 
     private static HardSkillCoverage assess(String requirements, String evidence) {
