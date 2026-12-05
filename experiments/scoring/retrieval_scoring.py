@@ -241,6 +241,24 @@ def utf8_bytes(text: str | None) -> int:
     return len(text.encode("utf-8"))
 
 
+def normalize_line_endings(text: str, mode: str) -> str:
+    """Normalize text line endings for cross-platform byte/char parity checks.
+
+    Supported modes:
+      - ``raw``: leave bytes/text untouched.
+      - ``lf``: convert ``\\r\\n`` to ``\\n``.
+      - ``crlf``: convert all line breaks to ``\\r\\n`` (matches Windows checkouts
+        used when the committed Java ablation baseline was recorded).
+    """
+    if mode == "raw":
+        return text
+    if mode == "lf":
+        return text.replace("\r\n", "\n")
+    if mode == "crlf":
+        return text.replace("\r\n", "\n").replace("\n", "\r\n")
+    raise ValueError(f"unsupported line ending mode: {mode!r}")
+
+
 def scaled_overlap(chunk_size: int) -> int:
     # Matches Java: Math.max(0, (int) Math.round(chunkSize * (120.0 / 900.0)))
     scaled = chunk_size * (120.0 / 900.0)
@@ -968,13 +986,13 @@ def render_auto_report(
     ]
     for row in threshold_rows:
         lines.append(
-            f"| {float(row['threshold']):.2f}"
-            f" | {float(row['chunkPrecision']):.3f}"
-            f" | {float(row['chunkRecall']):.3f}"
-            f" | {float(row['chunkF1']):.3f}"
-            f" | {float(row['pairPrecision']):.3f}"
-            f" | {float(row['pairRecall']):.3f}"
-            f" | {float(row['pairF1']):.3f}"
+            f"| {format_java_float(float(row['threshold']), 2)}"
+            f" | {format_java_float(float(row['chunkPrecision']), 3)}"
+            f" | {format_java_float(float(row['chunkRecall']), 3)}"
+            f" | {format_java_float(float(row['chunkF1']), 3)}"
+            f" | {format_java_float(float(row['pairPrecision']), 3)}"
+            f" | {format_java_float(float(row['pairRecall']), 3)}"
+            f" | {format_java_float(float(row['pairF1']), 3)}"
             f" | {row['positivePairsWithKept']}/{row['positivePairs']}"
             f" | {row['negativePairsWithKept']}"
             f" | {row['hardNegPairsWithKept']}"
@@ -993,11 +1011,11 @@ def render_auto_report(
     )
     for row in threshold_rows:
         lines.append(
-            f"| {float(row['threshold']):.2f}"
-            f" | {float(row['positiveMeanKept']):.3f}"
-            f" | {float(row['positiveMeanPass']):.3f}"
-            f" | {float(row['positiveGoldRecall']):.3f}"
-            f" | {float(row['positiveKeptPrecision']):.3f} |"
+            f"| {format_java_float(float(row['threshold']), 2)}"
+            f" | {format_java_float(float(row['positiveMeanKept']), 3)}"
+            f" | {format_java_float(float(row['positiveMeanPass']), 3)}"
+            f" | {format_java_float(float(row['positiveGoldRecall']), 3)}"
+            f" | {format_java_float(float(row['positiveKeptPrecision']), 3)} |"
         )
     lines.extend(["", "本文件由 Python 检索打分脚本生成。", ""])
     return "\n".join(lines)

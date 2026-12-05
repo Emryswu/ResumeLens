@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -30,9 +31,12 @@ from retrieval_scoring import (
     load_retrieve_raw,
     main as scoring_main,
     matching_phrases,
+    normalize_line_endings,
+    render_auto_report,
     scaled_overlap,
     score_ablation_pair,
     score_pair,
+    score_threshold_sweep,
     select_rag_evidence,
 )
 
@@ -220,6 +224,40 @@ class RetrievalScoringUnitTests(unittest.TestCase):
     def test_matching_phrases_is_case_insensitive(self) -> None:
         self.assertEqual(matching_phrases("Java 17 & Spring Boot", ["java 17", "Redis"]), ["java 17"])
 
+    def test_normalize_line_endings(self) -> None:
+        self.assertEqual(normalize_line_endings("a\r\nb\nc", "raw"), "a\r\nb\nc")
+        self.assertEqual(normalize_line_endings("a\r\nb\nc", "lf"), "a\nb\nc")
+        self.assertEqual(normalize_line_endings("a\r\nb\nc", "crlf"), "a\r\nb\r\nc")
+        with self.assertRaises(ValueError):
+            normalize_line_endings("a\nb", "invalid")
+
+    def test_render_auto_report_uses_java_half_up_rounding(self) -> None:
+        # Python's default f"{0.0625:.3f}" uses HALF_EVEN -> "0.062",
+        # while Java String.format("%.3f", 0.0625) uses HALF_UP -> "0.063".
+        row = {
+            "threshold": 0.025,
+            "chunkPrecision": 0.0625,
+            "chunkRecall": 0.1255,
+            "chunkF1": 0.0625,
+            "pairPrecision": 0.0625,
+            "pairRecall": 0.0625,
+            "pairF1": 0.0625,
+            "positivePairsWithKept": 1,
+            "positivePairs": 1,
+            "negativePairsWithKept": 0,
+            "hardNegPairsWithKept": 0,
+            "negativeFalsePassChunks": 0,
+            "hardNegFalsePassChunks": 0,
+            "boostWouldCrossChunks": 0,
+            "positiveMeanKept": 0.0625,
+            "positiveMeanPass": 0.0625,
+            "positiveGoldRecall": 0.0625,
+            "positiveKeptPrecision": 0.0625,
+        }
+        report = render_auto_report([row], pair_count=1, generated_at="2026-01-01T00:00:00Z")
+        self.assertIn("| 0.03 | 0.063 | 0.126 | 0.063 | 0.063 | 0.063 | 0.063 |", report)
+        self.assertIn("| 0.03 | 0.063 | 0.063 | 0.063 | 0.063 |", report)
+
 
 class JavaBaselineParityTests(unittest.TestCase):
     def test_zero_diff_against_committed_java_baselines(self) -> None:
@@ -231,6 +269,50 @@ class JavaBaselineParityTests(unittest.TestCase):
                 msg=f"{section.name} had {len(section.mismatches)} mismatches: {section.mismatches[:3]}",
             )
             self.assertEqual(section.max_abs_diff, 0.0, msg=f"{section.name} non-zero float diff")
+
+    def test_zero_diff_holds_under_linux_lf_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_exp = Path(tmp) / "experiments"
+            shutil.copytree(EXPERIMENTS_DIR / "threshold-sweep", tmp_exp / "threshold-sweep")
+            shutil.copytree(EXPERIMENTS_DIR / "rag-ablation", tmp_exp / "rag-ablation")
+
+            # Simulate a Linux/CI checkout where git stores and checks out LF line endings.
+            resumes_dir = tmp_exp / "threshold-sweep" / "dataset" / "resumes"
+            for txt in resumes_dir.glob("*.txt"):
+                lf_bytes = txt.read_bytes().replace(b"\r\n", b"\n")
+                txt.write_bytes(lf_bytes)
+                self.assertNotIn(b"\r\n", txt.read_bytes())
+
+            comparisons = run_comparison(tmp_exp, abs_tol=0.0, include_ablation=True)
+            self.assertEqual(len(comparisons), 8)
+            for section in comparisons:
+                self.assertTrue(
+                    section.passed,
+                    msg=f"LF checkout failed {section.name}: {section.mismatches[:3]}",
+                )
+                self.assertEqual(section.max_abs_diff, 0.0)
+
+    def test_render_auto_report_tables_match_committed_java_auto_report(self) -> None:
+        sweep_dir = EXPERIMENTS_DIR / "threshold-sweep"
+        _, pairs = load_dataset(sweep_dir / "dataset" / "pairs.json")
+        pairs_by_id = {pair.id: pair for pair in pairs}
+        labeled_by_pair = load_labeled_chunks(sweep_dir / "dataset" / "labeled-chunks.json")
+        records = load_retrieve_raw(sweep_dir / "logs" / "retrieve-raw.jsonl")
+        _, threshold_rows, _ = score_threshold_sweep(records, pairs_by_id, labeled_by_pair)
+
+        py_table_lines = [
+            line
+            for line in render_auto_report(threshold_rows, len(pairs)).splitlines()
+            if line.startswith("|")
+        ]
+        java_table_lines = [
+            line
+            for line in (sweep_dir / "results" / "auto-report.md")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.startswith("|")
+        ]
+        self.assertEqual(py_table_lines, java_table_lines)
 
     def test_derived_gold_labels_match_committed_labeled_chunks(self) -> None:
         sweep_dir = EXPERIMENTS_DIR / "threshold-sweep"

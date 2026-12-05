@@ -20,7 +20,7 @@ python experiments/scoring/compare_java_scores.py --abs-tol 0
 - `threshold-sweep/results/pair-by-threshold.json` 与 `retrieve-raw.jsonl` 内嵌 `metrics`（198 条 × 28 字段）
 - `threshold-sweep/results/threshold-metrics.json`（11 档阈值 × 28 字段）
 - `threshold-sweep/results/chunk-scores.csv`、`pair-by-threshold.csv`、`threshold-metrics.csv`（逐行逐字符比对）
-- `rag-ablation/results/pair-metrics.json` 与 `config-metrics.json` 中 `chunkSize=900` 分片（288 条配对 + 16 档配置）
+- `rag-ablation/results/pair-metrics.json` 与 `config-metrics.json` 中 `chunkSize=900` 分片（288 条配对 + 16 档配置；默认使用 `--ablation-line-ending crlf` 对齐已提交 Java 基准在 Windows 检出下记录的换行字节，避免 Linux/CI 检出 LF 时误报差异）
 
 2. **用 Python 独立重算并输出到自定义目录（不覆盖 Java 原始结果）**：
 

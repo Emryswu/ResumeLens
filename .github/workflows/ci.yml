@@ -85,6 +85,19 @@ jobs:
       - name: 对照已提交的实验报告
         run: node --test .github/scripts/portfolio-evidence.test.mjs
 
+  retrieval-scoring:
+    name: 检索实验打分 · Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 运行单元测试与 Java 基准零误差对分
+        run: |
+          python -m unittest discover -s experiments/scoring -p "test_*.py" -v
+          python experiments/scoring/compare_java_scores.py --abs-tol 0
+
   conversation-browser:
     name: 会话恢复 · 真实浏览器
     runs-on: ubuntu-latest

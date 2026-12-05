@@ -27,6 +27,7 @@ from retrieval_scoring import (
     load_dataset,
     load_labeled_chunks,
     load_retrieve_raw,
+    normalize_line_endings,
     score_ablation_for_chunk_size,
     score_threshold_sweep,
 )
@@ -152,6 +153,7 @@ def run_comparison(
     *,
     abs_tol: float = 1e-12,
     include_ablation: bool = True,
+    ablation_line_ending: str = "crlf",
 ) -> list[SectionComparison]:
     sweep_dir = experiments_dir / "threshold-sweep"
     pairs_path = sweep_dir / "dataset" / "pairs.json"
@@ -223,8 +225,13 @@ def run_comparison(
                 if record.pair_id not in ranked_by_pair:
                     ranked_by_pair[record.pair_id] = record.retrieved
 
+            # Committed rag-ablation baselines were recorded by Java Files.readString on a
+            # Windows CRLF checkout. Normalize explicitly so Linux/CI LF checkouts stay bit-exact.
             resume_texts = {
-                spec.id: (sweep_dir / "dataset" / spec.file).read_bytes().decode("utf-8")
+                spec.id: normalize_line_endings(
+                    (sweep_dir / "dataset" / spec.file).read_bytes().decode("utf-8"),
+                    ablation_line_ending,
+                )
                 for spec in resumes.values()
             }
 
@@ -296,6 +303,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Skip the rag-ablation chunkSize=900 cross-check.",
     )
     parser.add_argument(
+        "--ablation-line-ending",
+        choices=("crlf", "lf", "raw"),
+        default="crlf",
+        help=(
+            "Line-ending mode for raw resume text in rag-ablation char/byte parity "
+            "(default: %(default)s, matching the Windows checkout of the committed Java baseline)."
+        ),
+    )
+    parser.add_argument(
         "--report-json",
         type=Path,
         default=None,
@@ -310,6 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.experiments_dir.resolve(),
         abs_tol=args.abs_tol,
         include_ablation=not args.skip_ablation,
+        ablation_line_ending=args.ablation_line_ending,
     )
 
     all_passed = True
