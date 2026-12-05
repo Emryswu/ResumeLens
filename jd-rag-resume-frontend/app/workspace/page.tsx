@@ -38,6 +38,7 @@ import { useHistoryLibrary } from "./use-history-library";
 import { useJobRanking } from "./use-job-ranking";
 import { useLibraryEditors } from "./use-library-editors";
 import { useSavedJobs } from "./use-saved-jobs";
+import { emptySlotDefaults, useWorkspaceSelection } from "./use-workspace-selection";
 import {
   HISTORY_PAGE_SIZE,
   JOB_PAGE_SIZE,
@@ -60,8 +61,7 @@ export default function Home() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsTotal, setJobsTotal] = useState(0);
   const [jobsPage, setJobsPage] = useState(0);
-  const [selectedResumeId, setSelectedResumeId] = useState<number | "">("");
-  const [selectedJobId, setSelectedJobId] = useState<number | "">("");
+  const { selectedResumeId, selectedJobId, selectResume, selectJob, currentSelection } = useWorkspaceSelection();
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -121,16 +121,16 @@ export default function Home() {
     resetForResumeChange(next);
     setAnalysis((current) => (current && current.resumeId !== next ? null : current));
     setResumeScopeEpoch((value) => value + 1);
-    setSelectedResumeId(next);
-  }, [resetForResumeChange]);
+    selectResume(next);
+  }, [resetForResumeChange, selectResume]);
 
   const chooseJob = useCallback((next: number | "") => {
     setFetchingReport(false);
     const run = activeAnalysisRun.current;
     if (run && run.jobId !== next) activeAnalysisRun.current = null;
     setAnalysis((current) => (current && current.jobDescriptionId !== next ? null : current));
-    setSelectedJobId(next);
-  }, []);
+    selectJob(next);
+  }, [selectJob]);
 
   const navigate = useCallback((next: HashView) => {
     setPageView(next);
@@ -223,8 +223,8 @@ export default function Home() {
     setJobsTotal(0);
     setJobsPage(0);
     resetHistory();
-    setSelectedResumeId("");
-    setSelectedJobId("");
+    selectResume("");
+    selectJob("");
     setAuth({ username: "", password: "", email: "", displayName: "" });
     resetAllEditors();
     setMatchMode("compose");
@@ -261,8 +261,10 @@ export default function Home() {
       applyInitialHistory(historyPage);
       workspaceLoaded.current = true;
       setWorkspaceStatus("ready");
-      if (!selectedResumeId && resumePage.content[0]) chooseResume(resumePage.content[0].id);
-      if (!selectedJobId && jobPage.content[0]) chooseJob(jobPage.content[0].id);
+      // Read the latest selection, not this callback's closure: the first load starts from a mount effect.
+      const defaults = emptySlotDefaults(currentSelection(), resumePage.content[0]?.id, jobPage.content[0]?.id);
+      if (defaults.resumeId !== undefined) chooseResume(defaults.resumeId);
+      if (defaults.jobId !== undefined) chooseJob(defaults.jobId);
       if (analysis) {
         const refreshed = historyPage.content.find((item) => item.id === analysis.id);
         if (refreshed) setAnalysis(refreshed);
@@ -280,7 +282,7 @@ export default function Home() {
     } finally {
       if (isAuthSessionCurrent(sessionId)) setBusy("");
     }
-  }, [analysis, applyInitialHistory, chooseJob, chooseResume, invalidateSemanticMatches, selectedJobId, selectedResumeId]);
+  }, [analysis, applyInitialHistory, chooseJob, chooseResume, currentSelection, invalidateSemanticMatches]);
 
   async function loadAiStatus(sessionId: number, isActive: () => boolean = () => true) {
     try {
