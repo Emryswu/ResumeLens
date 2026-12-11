@@ -76,34 +76,91 @@ test("toggling a bookmark writes storage once and reports a storage failure once
   await act(async () => reactRoot.unmount());
 });
 
-test("right after an account switch a bookmark goes to the new account's saved list, not the previous one's", async () => {
+// The hook reads storage in a setTimeout(0). On a loaded CI runner that timer can fire before the next assertion, so
+// these tests hold it explicitly instead of racing it: one test runs the bookmark before the read lands, the other after.
+function holdTimers() {
+  const realSet = dom.window.setTimeout;
+  const realClear = dom.window.clearTimeout;
+  const pending = new Map();
+  let nextId = 1;
+  dom.window.setTimeout = (fn, _ms, ...args) => {
+    const id = nextId++;
+    pending.set(id, () => fn(...args));
+    return id;
+  };
+  dom.window.clearTimeout = (id) => { pending.delete(id); };
+  return {
+    flush() {
+      const due = [...pending.values()];
+      pending.clear();
+      for (const run of due) run();
+    },
+    restore() {
+      dom.window.setTimeout = realSet;
+      dom.window.clearTimeout = realClear;
+    },
+  };
+}
+
+async function mountAsAccount7(errors) {
   stored = new Map([["resumelens:bookmarks:7", "[1]"], ["resumelens:bookmarks:8", "[9]"]]);
   storageFails = false;
-  const errors = [];
-  let user = { id: 7 };
-  let hook;
+  const probe = { user: { id: 7 }, hook: null };
   function Probe() {
-    hook = useSavedJobs(user, (message) => { errors.push(message); });
+    probe.hook = useSavedJobs(probe.user, (message) => { errors.push(message); });
     return null;
   }
   const reactRoot = createRoot(document.createElement("div"));
-  const render = () => reactRoot.render(createElement(StrictMode, null, createElement(Probe)));
-  await act(async () => { render(); });
+  probe.render = () => reactRoot.render(createElement(StrictMode, null, createElement(Probe)));
+  probe.unmount = () => reactRoot.unmount();
+  await act(async () => { probe.render(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  assert.deepEqual(hook.savedJobs, [1]);
+  assert.deepEqual(probe.hook.savedJobs, [1]);
+  return probe;
+}
 
-  // Switch accounts and bookmark before the new account's list has been read back from storage.
-  user = { id: 8 };
-  await act(async () => { render(); });
-  assert.deepEqual(hook.savedJobs, [], "the previous account's bookmarks are not shown as the new account's");
-  await act(async () => { hook.toggleBookmark(3); });
-  assert.equal(stored.get("resumelens:bookmarks:8"), "[9,3]");
-  assert.equal(stored.get("resumelens:bookmarks:7"), "[1]");
-  assert.deepEqual(hook.savedJobs, [9, 3]);
+test("right after an account switch a bookmark goes to the new account's saved list, not the previous one's", async () => {
+  const errors = [];
+  const probe = await mountAsAccount7(errors);
+  const timers = holdTimers();
+  try {
+    // Switch accounts and bookmark before the new account's list has been read back from storage.
+    probe.user = { id: 8 };
+    await act(async () => { probe.render(); });
+    assert.deepEqual(probe.hook.savedJobs, [], "the previous account's bookmarks are not shown as the new account's");
+    await act(async () => { probe.hook.toggleBookmark(3); });
+    assert.equal(stored.get("resumelens:bookmarks:8"), "[9,3]");
+    assert.equal(stored.get("resumelens:bookmarks:7"), "[1]");
+    assert.deepEqual(probe.hook.savedJobs, [9, 3]);
 
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  assert.deepEqual(hook.savedJobs, [9, 3]);
+    // The delayed read lands afterwards and agrees with what was just written.
+    await act(async () => { timers.flush(); });
+    assert.deepEqual(probe.hook.savedJobs, [9, 3]);
+  } finally {
+    timers.restore();
+  }
   assert.deepEqual(errors, []);
-  await act(async () => reactRoot.unmount());
+  await act(async () => probe.unmount());
+  stored = null;
+});
+
+test("after an account switch whose read has landed, a bookmark adds to that account's list", async () => {
+  const errors = [];
+  const probe = await mountAsAccount7(errors);
+  const timers = holdTimers();
+  try {
+    probe.user = { id: 8 };
+    await act(async () => { probe.render(); });
+    await act(async () => { timers.flush(); });
+    assert.deepEqual(probe.hook.savedJobs, [9], "the new account's own list is shown once read");
+    await act(async () => { probe.hook.toggleBookmark(3); });
+    assert.equal(stored.get("resumelens:bookmarks:8"), "[9,3]");
+    assert.equal(stored.get("resumelens:bookmarks:7"), "[1]");
+    assert.deepEqual(probe.hook.savedJobs, [9, 3]);
+  } finally {
+    timers.restore();
+  }
+  assert.deepEqual(errors, []);
+  await act(async () => probe.unmount());
   stored = null;
 });
