@@ -44,38 +44,6 @@ async function loadHook() {
 }
 const useSavedJobs = await loadHook();
 
-test("toggling a bookmark writes storage once and reports a storage failure once", async () => {
-  const errors = [];
-  const user = { id: 7 }; // stable, like the signed-in user object: the hook reloads storage when it changes
-  let hook;
-  function Probe() {
-    hook = useSavedJobs(user, (message) => { errors.push(message); });
-    return null;
-  }
-  const reactRoot = createRoot(document.createElement("div"));
-  await act(async () => { reactRoot.render(createElement(StrictMode, null, createElement(Probe))); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  assert.deepEqual(hook.savedJobs, [1]);
-
-  await act(async () => { hook.toggleBookmark(2); });
-  assert.deepEqual(writes, ["[1,2]"]);
-  assert.deepEqual(hook.savedJobs, [1, 2]);
-
-  await act(async () => { hook.toggleBookmark(1); });
-  assert.deepEqual(writes, ["[1,2]", "[2]"]);
-  assert.deepEqual(hook.savedJobs, [2]);
-
-  await act(async () => { hook.toggleBookmark(4); hook.toggleBookmark(5); });
-  assert.deepEqual(writes.slice(-2), ["[2,4]", "[2,4,5]"]);
-  assert.deepEqual(hook.savedJobs, [2, 4, 5]);
-
-  storageFails = true;
-  await act(async () => { hook.toggleBookmark(3); });
-  assert.deepEqual(errors, ["浏览器无法保存收藏，请检查存储权限后重试"]);
-  assert.deepEqual(hook.savedJobs, [2, 4, 5], "a failed write leaves the bookmarks as they were");
-  await act(async () => reactRoot.unmount());
-});
-
 // The hook reads storage in a setTimeout(0). On a loaded CI runner that timer can fire before the next assertion, so
 // these tests hold it explicitly instead of racing it: one test runs the bookmark before the read lands, the other after.
 function holdTimers() {
@@ -102,6 +70,48 @@ function holdTimers() {
   };
 }
 
+// Mount, then release the initial storage read by hand rather than sleeping and hoping it has run.
+async function mountAndLoad(render) {
+  const timers = holdTimers();
+  try {
+    await act(async () => { render(); });
+    await act(async () => { timers.flush(); });
+  } finally {
+    timers.restore();
+  }
+}
+
+test("toggling a bookmark writes storage once and reports a storage failure once", async () => {
+  const errors = [];
+  const user = { id: 7 }; // stable, like the signed-in user object: the hook reloads storage when it changes
+  let hook;
+  function Probe() {
+    hook = useSavedJobs(user, (message) => { errors.push(message); });
+    return null;
+  }
+  const reactRoot = createRoot(document.createElement("div"));
+  await mountAndLoad(() => reactRoot.render(createElement(StrictMode, null, createElement(Probe))));
+  assert.deepEqual(hook.savedJobs, [1]);
+
+  await act(async () => { hook.toggleBookmark(2); });
+  assert.deepEqual(writes, ["[1,2]"]);
+  assert.deepEqual(hook.savedJobs, [1, 2]);
+
+  await act(async () => { hook.toggleBookmark(1); });
+  assert.deepEqual(writes, ["[1,2]", "[2]"]);
+  assert.deepEqual(hook.savedJobs, [2]);
+
+  await act(async () => { hook.toggleBookmark(4); hook.toggleBookmark(5); });
+  assert.deepEqual(writes.slice(-2), ["[2,4]", "[2,4,5]"]);
+  assert.deepEqual(hook.savedJobs, [2, 4, 5]);
+
+  storageFails = true;
+  await act(async () => { hook.toggleBookmark(3); });
+  assert.deepEqual(errors, ["浏览器无法保存收藏，请检查存储权限后重试"]);
+  assert.deepEqual(hook.savedJobs, [2, 4, 5], "a failed write leaves the bookmarks as they were");
+  await act(async () => reactRoot.unmount());
+});
+
 async function mountAsAccount7(errors) {
   stored = new Map([["resumelens:bookmarks:7", "[1]"], ["resumelens:bookmarks:8", "[9]"]]);
   storageFails = false;
@@ -113,8 +123,7 @@ async function mountAsAccount7(errors) {
   const reactRoot = createRoot(document.createElement("div"));
   probe.render = () => reactRoot.render(createElement(StrictMode, null, createElement(Probe)));
   probe.unmount = () => reactRoot.unmount();
-  await act(async () => { probe.render(); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  await mountAndLoad(probe.render);
   assert.deepEqual(probe.hook.savedJobs, [1]);
   return probe;
 }
