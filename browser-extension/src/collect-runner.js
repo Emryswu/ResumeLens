@@ -289,6 +289,7 @@
 
         await progress(state, "reading", { page: 1 });
         let snapshot = await browser.readPage(tabId, "read", { waitMs: FIRST_READ_WAIT_MS });
+        checkCancelled(state);
         if (snapshot.state.kind === "blocked") throw new CollectStop(snapshot.state.code);
         if (snapshot.state.kind === "empty") return await finish(state, "NO_RESULTS");
         if (snapshot.state.kind !== "ready") throw new CollectStop("STRUCTURE_CHANGED");
@@ -305,6 +306,7 @@
           await progress(state, "scrolling", { page });
           checkCancelled(state);
           snapshot = await browser.readPage(tabId, "scrollAndWait", { previousCount: cardCount, waitMs: SCROLL_WAIT_MS });
+          checkCancelled(state);
           if (snapshot.state.kind === "blocked") throw new CollectStop(snapshot.state.code);
           if (snapshot.state.kind !== "ready" || snapshot.state.cardCount <= cardCount) {
             return await finish(state, "NO_MORE_RESULTS");
