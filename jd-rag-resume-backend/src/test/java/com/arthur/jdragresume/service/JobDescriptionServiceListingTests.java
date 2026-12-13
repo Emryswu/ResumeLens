@@ -159,6 +159,11 @@ class JobDescriptionServiceListingTests {
         });
         CurrentUserService currentUser = new CurrentUserService(null) {
             @Override
+            public Long getCurrentUserId() {
+                return user.getId();
+            }
+
+            @Override
             public AppUser getCurrentUser() {
                 return user;
             }

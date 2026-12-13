@@ -355,8 +355,8 @@ class ResumeDeleteCascadeMySqlTests {
         }
 
         @Override
-        public AppUser getCurrentUser() {
-            return user;
+        public Long getCurrentUserId() {
+            return user.getId();
         }
     }
 

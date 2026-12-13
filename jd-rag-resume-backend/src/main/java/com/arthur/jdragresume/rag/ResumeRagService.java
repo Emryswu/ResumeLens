@@ -1,5 +1,6 @@
 package com.arthur.jdragresume.rag;
 
+import com.arthur.jdragresume.common.Sha256;
 import com.arthur.jdragresume.entity.AppUser;
 import com.arthur.jdragresume.entity.JobDescription;
 import com.arthur.jdragresume.entity.Resume;
@@ -10,13 +11,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -140,13 +138,10 @@ public class ResumeRagService {
 
     private List<ResumeChunk> ensureIndexed(AppUser user, Resume resume) throws Exception {
         // Include retrieval-side config so pooling / chunk changes force re-index.
-        String sourceHash = sha256(
-                properties.getEmbeddingModelId()
+        String sourceHash = Sha256.hex(
+                properties.embeddingIdentity()
                         + "\nchunk=" + properties.getChunkSize()
                         + "\noverlap=" + properties.getChunkOverlap()
-                        + "\noutput=" + properties.getModelOutputName()
-                        + "\npooling=" + properties.getPoolingMode()
-                        + "\nmaxLength=" + properties.getMaxLength()
                         + "\n" + resume.getRawText()
         );
         List<ResumeChunk> existing = findCurrentIndex(resume.getId(), sourceHash);
@@ -415,12 +410,6 @@ public class ResumeRagService {
             best = Math.max(best, cosineSimilarity(query, chunkEmbedding));
         }
         return best;
-    }
-
-    private String sha256(String text) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(text.getBytes(StandardCharsets.UTF_8));
-        return HexFormat.of().formatHex(digest);
     }
 
     private String nullToEmpty(String value) {

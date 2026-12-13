@@ -287,6 +287,55 @@ test("the job cap is enforced across pages", async () => {
   assert.equal(task.finishReason, "MAX_JOBS");
 });
 
+for (const maxPages of [1, 2]) {
+  test(`cancelling during the last read of a ${maxPages}-page search discards only that page`, async () => {
+    const earlier = maxPages === 1 ? [] : ["a"];
+    const steps = earlier.length ? [ready(earlier)] : [];
+    steps.push(async () => {
+      await runner.cancel(COMMAND.taskId);
+      return ready([...earlier, "late"]);
+    });
+    const { runner, daily } = setup({ browser: fakeBrowser({ steps }) });
+    const { task, events } = await runToEnd(runner, { ...COMMAND, maxPages, pageAllowance: maxPages });
+
+    assert.equal(task.status, "stopped");
+    assert.equal(task.stopReason, "USER_CANCELLED");
+    assert.equal(task.finishReason, null);
+    assert.equal(task.pagesLoaded, maxPages);
+    assert.equal(await daily.get(collectRunner.DAILY_PREFIX + COMMAND.budgetDate), maxPages);
+    assert.equal(task.pagesRead, maxPages - 1);
+    assert.deepEqual(task.jobs.map((item) => item.sourceJobId), earlier);
+    assert.deepEqual(events.filter((event) => event.type === "result"), [{ type: "result", task }]);
+  });
+
+  test(`cancelling during the last write of a ${maxPages}-page search keeps the merged jobs`, async () => {
+    const steps = [ready(["a"]), ready(["a", "b"])].slice(0, maxPages);
+    const { runner, storage, daily } = setup({ browser: fakeBrowser({ steps }) });
+    const set = storage.set;
+    let release;
+    storage.set = async (key, value) => {
+      if (value.status === "running" && value.phase === "read" && value.pagesRead === maxPages) {
+        await new Promise((resolve) => { release = resolve; });
+      }
+      return set(key, value);
+    };
+    const pending = runToEnd(runner, { ...COMMAND, maxPages, pageAllowance: maxPages });
+    await waitUntil(() => release);
+    await runner.cancel(COMMAND.taskId);
+    release();
+    const { task, events } = await pending;
+
+    assert.equal(task.status, "stopped");
+    assert.equal(task.stopReason, "USER_CANCELLED");
+    assert.equal(task.finishReason, null);
+    assert.equal(task.pagesLoaded, maxPages);
+    assert.equal(await daily.get(collectRunner.DAILY_PREFIX + COMMAND.budgetDate), maxPages);
+    assert.equal(task.pagesRead, maxPages);
+    assert.deepEqual(task.jobs, steps.at(-1).jobs);
+    assert.deepEqual(events.filter((event) => event.type === "result"), [{ type: "result", task }]);
+  });
+}
+
 test("cancelling stops before the next page", async () => {
   let release;
   const { runner } = setup({

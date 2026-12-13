@@ -152,3 +152,17 @@ test("外壳内不再使用宋体，宋体只留给登录页", () => {
   assert.deepEqual(serif, [".brand-mark"]);
   assert.match(workspaceCss, /\.app-sidebar \.brand-mark \{[^}]*font: 600 \d+px system-ui/);
 });
+
+test("品牌 R 只加载一个字形的 WOFF2，不下载整套中文字体", () => {
+  const family = globalsCss.match(/(?:^|\n)\.brand-mark\s*\{[^}]*font-family:\s*"([^"]+)"/)?.[1];
+  assert.ok(family);
+  const faces = [...globalsCss.matchAll(/@font-face\s*\{([^}]+)\}/g)]
+    .map((match) => match[1]).filter((face) => face.includes(`font-family: "${family}"`));
+  assert.equal(faces.length, 1);
+  assert.match(faces[0], /unicode-range:\s*U\+0052;/i);
+  const url = faces[0].match(/url\("([^"]+\.woff2)"\)/)?.[1];
+  assert.ok(url);
+  const font = readFileSync(join(testsDir, "../public", url));
+  assert.equal(font.subarray(0, 4).toString("ascii"), "wOF2");
+  assert.ok(font.length <= 2048, `R 字形占用 ${font.length} 字节`);
+});

@@ -20,6 +20,21 @@ test("parseJobImportPayload accepts NDJSON", () => {
   assert.equal(items.length, 2);
 });
 
+test("bulk import omits missing or blank employment types and keeps explicit ones", () => {
+  const job = { title: "Java 实习生", companyName: "星河云", description: "开发招聘服务" };
+  const items = parseJobImportPayload(JSON.stringify([
+    job,
+    { ...job, employmentType: null },
+    { ...job, employmentType: "   " },
+    { ...job, employmentType: "实习" },
+    { ...job, title: "Java 工程师", employmentType: "全职" },
+  ]));
+  const body = JSON.parse(JSON.stringify({ items }));
+  for (const item of body.items.slice(0, 3)) assert.equal(Object.hasOwn(item, "employmentType"), false);
+  assert.equal(body.items[3].employmentType, "实习");
+  assert.equal(body.items[4].employmentType, "全职");
+});
+
 test("parseJobImportPayload rejects missing required fields", () => {
   assert.throws(() => parseJobImportPayload(JSON.stringify([{ title: "x" }])), /title、companyName、description/);
 });

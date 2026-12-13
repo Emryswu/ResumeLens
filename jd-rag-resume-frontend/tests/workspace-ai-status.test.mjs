@@ -65,6 +65,7 @@ async function mountWorkspace(t) {
   let resolveRefresh;
   let capturedSubmit;
   let latestAiStatus = null;
+  let runner;
   const calls = [];
   const expected = {
     mockEnabled: false,
@@ -130,7 +131,7 @@ async function mountWorkspace(t) {
           },
         };
       }
-      if (id === "../components/AppShell") return { AppShell: ({ children }) => React.createElement("div", null, children) };
+      if (id === "../components/AppShell") return { AppShell: ({ actions, children }) => React.createElement("div", null, actions, children) };
       if (id === "../components/workspace/MatchReportSection") {
         return {
           MatchReportSection: ({ aiStatus }) => {
@@ -200,8 +201,9 @@ async function mountWorkspace(t) {
       }
       if (id === "./use-analysis-runner") {
         return {
-          useAnalysisRunner: ({ aiStatus }) => {
-            latestAiStatus = aiStatus;
+          useAnalysisRunner: (params) => {
+            runner = params;
+            latestAiStatus = params.aiStatus;
             return {
               reportFetchError: null, retryReportFetch() {}, clearReportFetchError() {},
               runAnalysis: async () => {}, startFromWorkbench: async () => {},
@@ -229,6 +231,13 @@ async function mountWorkspace(t) {
   return {
     calls,
     expected,
+    api,
+    get runner() { return runner; },
+    refresh() {
+      const button = [...dom.window.document.querySelectorAll("button")].find((item) => item.textContent === "刷新数据");
+      assert.ok(button && !button.disabled);
+      button.click();
+    },
     get latestAiStatus() { return latestAiStatus; },
     async restore(session) {
       assert.ok(resolveRefresh, "useSessionUser must call refreshSession()");
@@ -269,4 +278,32 @@ test("workspace direct sign-in also receives AI status with its access token", a
   assert.equal(app.calls.length, 1);
   assert.equal(app.calls[0].auth, undefined);
   assert.deepEqual(JSON.parse(JSON.stringify(app.latestAiStatus)), app.expected);
+});
+
+test("刷新数据更新分析状态，保留详情里的 JD 和刷新期间新选的报告", async (t) => {
+  const app = await mountWorkspace(t);
+  await app.restore({ accessToken: "valid-token", user: { id: 7, displayName: "Arthur" } });
+  const first = { id: 3, status: "PENDING", jobSnapshot: { description: "分析时的 JD" } };
+  await act(async () => app.runner.setAnalysis(first));
+
+  const row = { id: 3, status: "COMPLETED", jobSnapshot: null, jobInputChanged: true };
+  const request = app.api.apiRequest;
+  app.api.apiRequest = async (url) => url.startsWith("/api/analysis-histories?")
+    ? { content: [row], totalElements: 1 } : request(url);
+  await act(async () => app.refresh());
+  assert.equal(app.runner.analysis.status, "COMPLETED");
+  assert.equal(app.runner.analysis.jobInputChanged, true);
+  assert.deepEqual(app.runner.analysis.jobSnapshot, first.jobSnapshot);
+
+  const pending = Promise.withResolvers();
+  app.api.apiRequest = async (url) => url.startsWith("/api/analysis-histories?") ? pending.promise : request(url);
+  await act(async () => app.refresh());
+  const second = { id: 9, status: "COMPLETED", jobSnapshot: { description: "另一份 JD" } };
+  await act(async () => app.runner.setAnalysis(second));
+  await act(async () => pending.resolve({ content: [row], totalElements: 1 }));
+  assert.equal(app.runner.analysis, second);
+
+  app.api.apiRequest = async () => { throw new Error("连接失败"); };
+  await act(async () => app.refresh());
+  assert.equal(app.runner.analysis, second);
 });

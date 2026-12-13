@@ -53,6 +53,8 @@ public interface JobDescriptionRepository extends JpaRepository<JobDescription, 
 
     List<JobDescription> findAllByUserId(Long userId);
 
+    List<JobDescription> findAllByUserIdAndIdIn(Long userId, Collection<Long> jobIds);
+
     Page<JobDescription> findByUserIdAndTitleContainingIgnoreCaseOrUserIdAndCompanyNameContainingIgnoreCase(
             Long userIdForTitle,
             String titleKeyword,

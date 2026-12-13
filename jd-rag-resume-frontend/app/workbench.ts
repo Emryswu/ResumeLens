@@ -29,7 +29,6 @@ export type PasteJobPayload = {
   title: string;
   companyName: string;
   location?: string;
-  employmentType: string;
   description: string;
   requirements?: string;
 };
@@ -57,7 +56,6 @@ export function pasteJobPayload(form: PasteJobForm): { ok: true; payload: PasteJ
       title: value.title!,
       companyName: value.companyName!,
       ...(value.location ? { location: value.location } : {}),
-      employmentType: "全职",
       description: value.description!,
       ...(value.requirements ? { requirements: value.requirements } : {}),
     },

@@ -92,7 +92,7 @@ public class RankJobsForResumeTool implements AgentTool {
             }
             // Embeddings are a derived cache of the user's own texts; rebuilding them changes
             // nothing the user can see, so it does not need the confirmation gate.
-            jobSemanticMatchService.refreshStaleEmbeddings(resumeId);
+            jobSemanticMatchService.refreshStaleEmbeddings(resumeId, jobIds);
             matches = jobSemanticMatchService.rank(resumeId, fetched, jobIds);
         }
         JobSearchPreferencesView own = screened ? preferences.forUser(context.user().getId()) : null;

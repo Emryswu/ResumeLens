@@ -15,6 +15,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
+import java.util.function.ToDoubleFunction;
 
 /**
  * Builds and validates the whole-document vectors used only for cheap first-stage ranking.
@@ -32,16 +34,7 @@ public class SemanticEmbeddingService {
     public SemanticEmbeddingService(EmbeddingModel embeddingModel, RagProperties properties) {
         this.embeddingModel = embeddingModel;
         this.properties = properties;
-        this.modelKey = Sha256.hex(String.join("\n",
-                properties.getEmbeddingModelId(),
-                properties.getEmbeddingModelSha256(),
-                properties.getEmbeddingTokenizerSha256(),
-                properties.getModelOutputName(),
-                properties.getPoolingMode(),
-                String.valueOf(properties.getMaxLength()),
-                String.valueOf(properties.getEmbeddingDimensions()),
-                properties.getQueryPrefix()
-        ));
+        this.modelKey = Sha256.hex(properties.embeddingIdentity() + "\n" + properties.getQueryPrefix());
     }
 
     public void refresh(Resume resume) {
@@ -88,10 +81,22 @@ public class SemanticEmbeddingService {
     }
 
     public double similarity(Resume resume, JobDescription job) {
-        if (!isCurrent(resume) || !isCurrent(job)) {
-            throw new IllegalStateException("semantic embedding cache is stale");
+        return scorerFor(resume, () -> new IllegalStateException("semantic embedding cache is stale"))
+                .applyAsDouble(job);
+    }
+
+    /** One read-only ranking pass shares a validated, decoded resume across all candidates. */
+    ToDoubleFunction<JobDescription> scorerFor(Resume resume, Supplier<? extends RuntimeException> stale) {
+        if (!isCurrent(resume)) {
+            throw stale.get();
         }
-        return cosineSimilarity(decode(resume.getSemanticEmbedding()), decode(job.getSemanticEmbedding()));
+        float[] resumeVector = decode(resume.getSemanticEmbedding());
+        return job -> {
+            if (!isCurrent(job)) {
+                throw stale.get();
+            }
+            return cosineSimilarity(resumeVector, decode(job.getSemanticEmbedding()));
+        };
     }
 
     String modelKey() {

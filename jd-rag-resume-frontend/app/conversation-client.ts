@@ -25,4 +25,7 @@ export type ConversationDetail = {
   events: ConversationEvent[];
 };
 
+/** An opt-in poll returns null turns only when our cached projection is current. */
+export type ConversationPoll = Omit<ConversationDetail, "turns"> & { turns: ConversationDetail["turns"] | null };
+
 export const CONVERSATIONS = "/api/agent/conversations";

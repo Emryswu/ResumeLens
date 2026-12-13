@@ -470,7 +470,7 @@ public class JobDescriptionService {
      * 会各自读到配额用尽前的旧计数，双双通过校验后把上限顶穿。
      */
     private AppUser lockCurrentUser() {
-        return UserOwnedServiceSupport.lockUser(appUserRepository, currentUserService.getCurrentUser().getId());
+        return UserOwnedServiceSupport.lockUser(appUserRepository, currentUserService.getCurrentUserId());
     }
 
     /**

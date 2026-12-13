@@ -345,6 +345,11 @@ class ResumeServiceTransactionScopeTests {
     private static CurrentUserService fixedCurrentUser(AppUser user, Runnable onLookup) {
         return new CurrentUserService(null) {
             @Override
+            public Long getCurrentUserId() {
+                return user.getId();
+            }
+
+            @Override
             public AppUser getCurrentUser() {
                 onLookup.run();
                 return user;

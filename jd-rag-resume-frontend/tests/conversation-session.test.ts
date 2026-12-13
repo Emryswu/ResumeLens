@@ -160,6 +160,58 @@ function awaitingBrowser(task: ReturnType<typeof autoTask>) {
   return saved;
 }
 
+for (const outcome of ["stale detail", "stale error"]) {
+  test(`a delayed poll's ${outcome} cannot replace a reconciled browser result`, async (t) => {
+    const task = autoTask(true);
+    const pending = awaitingBrowser(task);
+    const completed = detail();
+    completed.conversation.eventSequence = 8;
+    const old = Promise.withResolvers<ConversationDetail>();
+    let polls = 0;
+    const client = new ConversationSession({ request: async <T>(path: string) => {
+      if (path.endsWith("conversations")) return [pending.conversation] as T;
+      if (path.endsWith("/1")) return pending as T;
+      return (polls++ === 0 ? await old.promise : completed) as T;
+    }, stream: async () => new Response('event:done\ndata:{"state":"COMPLETED","steps":1,"transcript":[]}\n\n').body!,
+    current: () => true });
+    t.after(client.clear);
+    await client.open(1, 1);
+    const poll = client.refresh();
+    await client.send({ browserResult: { toolCallId: task.toolCallId, taskId: task.taskId, outcome: "completed" } }, "high");
+    assert.equal(client.getSnapshot().detail?.conversation.eventSequence, 8);
+    if (outcome === "stale error") old.reject(new Error("old poll failed"));
+    else old.resolve(pending);
+    await poll;
+    assert.equal(client.getSnapshot().error, "");
+    assert.equal(client.getSnapshot().detail?.conversation.eventSequence, 8);
+    assert.equal(client.getSnapshot().chat.pendingBrowser, null);
+  });
+}
+
+test("a header-only poll keeps the saved turns, browser progress and server settings", async (t) => {
+  const saved = awaitingBrowser(autoTask(true));
+  let pollPath = "";
+  const client = new ConversationSession({ request: async <T>(path: string) => {
+    if (path.endsWith("conversations")) return [saved.conversation] as T;
+    if (path.endsWith("/1")) return saved as T;
+    pollPath = path;
+    return { conversation: { ...saved.conversation, fullAccess: true }, turns: null, events: [] } as T;
+  }, stream: async () => { throw new Error("unused"); }, current: () => true });
+  t.after(client.clear);
+  await client.open(1, 1);
+  const progress = { phase: "read", pagesRead: 1 };
+  client.progress({ type: "browser_progress", progress });
+  await client.refresh();
+  assert.equal(pollPath, "/api/agent/conversations/1?after=5&ifChanged=true");
+  const snapshot = client.getSnapshot();
+  assert.equal(snapshot.error, "");
+  assert.equal(snapshot.detail?.conversation.fullAccess, true);
+  assert.deepEqual(snapshot.detail?.turns, saved.turns);
+  assert.equal(snapshot.chat.pendingBrowser?.taskId, "task");
+  assert.deepEqual(snapshot.chat.turns[0].browserProgress, progress);
+  assert.equal(snapshot.autoStartTaskId, null);
+});
+
 test("only a task received live with autoStart, in a stream that reached done, may start without a click", async (t) => {
   const task = autoTask(true);
   const frames = `event:browser_task_required\ndata:${JSON.stringify(task)}\n\nevent:done\ndata:{"state":"AWAITING_BROWSER","steps":1,"transcript":[]}\n\n`;

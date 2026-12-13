@@ -8,6 +8,7 @@ import com.arthur.jdragresume.entity.JobDescription;
 import com.arthur.jdragresume.entity.Resume;
 import com.arthur.jdragresume.entity.ResumeChunk;
 import com.arthur.jdragresume.repository.ResumeChunkRepository;
+import com.arthur.jdragresume.service.SemanticEmbeddingTestSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResumeRagServiceTests {
@@ -33,12 +35,7 @@ class ResumeRagServiceTests {
         int projectStart = document.indexOf("项目经历");
         List<TextChunker.PositionedChunk> positions = chunker.splitWithPositions(document);
         List<ResumeChunk> stored = new ArrayList<>();
-        ResumeChunkRepository repository = (ResumeChunkRepository) Proxy.newProxyInstance(
-                ResumeChunkRepository.class.getClassLoader(), new Class<?>[]{ResumeChunkRepository.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "findByResumeIdOrderByChunkIndexAsc" -> List.copyOf(stored);
-                    default -> throw new UnsupportedOperationException(method.getName());
-                });
+        ResumeChunkRepository repository = cachedChunks(stored);
         int[] embeddedTexts = {0};
         EmbeddingModel embeddings = (EmbeddingModel) Proxy.newProxyInstance(
                 EmbeddingModel.class.getClassLoader(), new Class<?>[]{EmbeddingModel.class},
@@ -84,6 +81,72 @@ class ResumeRagServiceTests {
             }
             assertTrue(checked > 0);
         }
+    }
+
+    @Test
+    void cachedChunksAndLuceneFollowModelArtifactsAndDimensionsEvenUnderTheSameModelId() throws Exception {
+        RagProperties properties = new RagProperties();
+        properties.setEmbeddingDimensions(2);
+        List<ResumeChunk> stored = new ArrayList<>();
+        ResumeChunkRepository repository = cachedChunks(stored);
+        ResumeIndexStore store = new ResumeIndexStore(repository) {
+            @Override
+            public List<ResumeChunk> replace(Long resumeId, List<ResumeChunk> replacements) {
+                stored.clear();
+                stored.addAll(replacements);
+                return List.copyOf(stored);
+            }
+        };
+        AppUser user = new AppUser();
+        Resume resume = new Resume();
+        ReflectionTestUtils.setField(resume, "id", 10L);
+        resume.setUser(user);
+        resume.setRawText("Java backend development and MySQL performance tuning");
+        JobDescription job = new JobDescription();
+        job.setTitle("Java backend");
+        job.setDescription("Develop Java services");
+        ObjectMapper mapper = new ObjectMapper();
+        EmbeddingModel model = SemanticEmbeddingTestSupport.model(text -> {
+            float[] vector = new float[properties.getEmbeddingDimensions()];
+            vector[0] = 1;
+            return vector;
+        });
+        try (LuceneVectorIndex index = new LuceneVectorIndex(mapper, tempDir.toString())) {
+            ResumeRagService service = new ResumeRagService(model, repository, new TextChunker(properties),
+                    properties, mapper, store, index);
+            service.retrieve(user, resume, job);
+            String original = stored.getFirst().getSourceHash();
+            properties.setEmbeddingModelSha256("a".repeat(64));
+            service.retrieve(user, resume, job);
+            String modelHash = stored.getFirst().getSourceHash();
+            assertNotEquals(original, modelHash);
+            assertTrue(index.isCurrent(10L, modelHash, 1));
+
+            properties.setEmbeddingTokenizerSha256("b".repeat(64));
+            service.retrieve(user, resume, job);
+            String tokenizerHash = stored.getFirst().getSourceHash();
+            assertNotEquals(modelHash, tokenizerHash);
+            assertTrue(index.isCurrent(10L, tokenizerHash, 1));
+
+            properties.setEmbeddingDimensions(3);
+            assertEquals(1, service.retrieve(user, resume, job).size());
+            String dimensionHash = stored.getFirst().getSourceHash();
+            assertNotEquals(tokenizerHash, dimensionHash);
+            assertTrue(index.isCurrent(10L, dimensionHash, 1));
+
+            properties.setQueryPrefix("New query prefix:");
+            service.retrieve(user, resume, job);
+            assertEquals(dimensionHash, stored.getFirst().getSourceHash());
+        }
+    }
+
+    private static ResumeChunkRepository cachedChunks(List<ResumeChunk> stored) {
+        return (ResumeChunkRepository) Proxy.newProxyInstance(
+                ResumeChunkRepository.class.getClassLoader(), new Class<?>[]{ResumeChunkRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "findByResumeIdOrderByChunkIndexAsc" -> List.copyOf(stored);
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
     }
 
     @Test
@@ -241,12 +304,7 @@ class ResumeRagServiceTests {
             }
         };
         List<ResumeChunk> stored = new ArrayList<>();
-        ResumeChunkRepository repository = (ResumeChunkRepository) Proxy.newProxyInstance(
-                ResumeChunkRepository.class.getClassLoader(), new Class<?>[]{ResumeChunkRepository.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "findByResumeIdOrderByChunkIndexAsc" -> List.copyOf(stored);
-                    default -> throw new UnsupportedOperationException(method.getName());
-                });
+        ResumeChunkRepository repository = cachedChunks(stored);
         EmbeddingModel embeddings = (EmbeddingModel) Proxy.newProxyInstance(
                 EmbeddingModel.class.getClassLoader(), new Class<?>[]{EmbeddingModel.class},
                 (proxy, method, args) -> {

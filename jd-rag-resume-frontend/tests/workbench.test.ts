@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { jobFormFrom } from "../app/workspace/workspace-helpers.ts";
 import { EMPTY_PASTE_JOB, filterJobs, pasteJobPayload, workbenchAction } from "../app/workbench.ts";
 
 const filled = { ...EMPTY_PASTE_JOB, title: " Java 后端 ", companyName: "星河云", description: "负责招聘服务" };
@@ -10,10 +11,19 @@ test("粘贴职位：职位名称、公司名称、职位描述必填，空的�
   assert.deepEqual(!missing.ok && missing.problems, ["请填写职位名称", "请填写公司名称", "请填写职位描述"]);
 
   const result = pasteJobPayload({ ...filled, location: "  ", requirements: "" });
-  assert.deepEqual(result, { ok: true, payload: { title: "Java 后端", companyName: "星河云", employmentType: "全职", description: "负责招聘服务" } });
+  assert.deepEqual(result, { ok: true, payload: { title: "Java 后端", companyName: "星河云", description: "负责招聘服务" } });
 
   const withExtras = pasteJobPayload({ ...filled, location: "深圳", requirements: "熟悉 Spring" });
   assert.ok(withExtras.ok && withExtras.payload.location === "深圳" && withExtras.payload.requirements === "熟悉 Spring");
+});
+
+test("粘贴的实习岗位不推断用工类型，重新编辑时也保留空值", () => {
+  const result = pasteJobPayload({ ...filled, title: "Java 后端实习生" });
+  assert.ok(result.ok);
+  assert.equal(Object.hasOwn(result.payload, "employmentType"), false);
+  const job = { id: 4, ...result.payload };
+  assert.equal(jobFormFrom(job).employmentType, "");
+  assert.equal(jobFormFrom({ ...job, employmentType: "实习" }).employmentType, "实习");
 });
 
 test("粘贴职位：长度上限与后端 JobDescriptionRequest 一致", () => {

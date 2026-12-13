@@ -28,8 +28,10 @@ public class AgentConversationController {
     public ApiResponse<ConversationStore.Detail> create() { return ApiResponse.ok(store.create(users.getCurrentUser().getId())); }
 
     @GetMapping("/{id}")
-    public ApiResponse<ConversationStore.Detail> detail(@PathVariable long id, @RequestParam(defaultValue = "0") long after) {
-        return ApiResponse.ok(store.detail(users.getCurrentUser().getId(), id, after));
+    public ApiResponse<ConversationStore.Detail> detail(@PathVariable long id, @RequestParam(defaultValue = "0") long after,
+                                                        @RequestParam(defaultValue = "false") boolean ifChanged) {
+        long userId = users.getCurrentUser().getId();
+        return ApiResponse.ok(ifChanged ? store.poll(userId, id, after) : store.detail(userId, id, after));
     }
 
     /** Conversation settings the user changes from the page; today only 完全访问. */
