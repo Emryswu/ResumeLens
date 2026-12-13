@@ -471,11 +471,12 @@ function normalizeJobDraft(value: unknown): JobDraft {
   if (!title || !companyName || !description) {
     throw new Error("每条 JD 需要 title、companyName、description");
   }
+  const employmentType = String(item.employmentType ?? "").trim();
   return {
     title,
     companyName,
     location: item.location != null ? String(item.location) : "",
-    employmentType: item.employmentType != null ? String(item.employmentType) : "全职",
+    ...(employmentType ? { employmentType } : {}),
     description,
     requirements: item.requirements != null ? String(item.requirements) : "",
   };
