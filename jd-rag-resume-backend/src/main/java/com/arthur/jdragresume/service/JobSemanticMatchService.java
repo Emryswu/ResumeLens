@@ -15,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 
 @Service
 public class JobSemanticMatchService {
@@ -58,25 +57,14 @@ public class JobSemanticMatchService {
                 .orElseThrow(() -> new ResourceNotFoundException("resume", resumeId));
         requireResumeText(resume);
 
-        List<JobDescription> jobs = jobDescriptionRepository.findAllByUserId(user.getId());
-        if (jobIds != null) {
-            Set<Long> wanted = Set.copyOf(jobIds);
-            jobs = jobs.stream().filter(job -> wanted.contains(job.getId())).toList();
-        }
-        if (!semanticEmbeddingService.isCurrent(resume)
-                || jobs.stream().anyMatch(job -> !semanticEmbeddingService.isCurrent(job))) {
-            throw new BusinessException(
-                    "SEMANTIC_EMBEDDING_STALE",
-                    "semantic ranking embeddings are stale; refresh them before matching"
-            );
-        }
+        var scorer = semanticEmbeddingService.scorerFor(resume, () -> new BusinessException(
+                "SEMANTIC_EMBEDDING_STALE",
+                "semantic ranking embeddings are stale; refresh them before matching"
+        ));
 
         int safeLimit = Math.max(1, Math.min(MAX_MATCHES, limit));
-        return jobs.stream()
-                .map(job -> JobSemanticMatchResponse.from(
-                        job,
-                        semanticEmbeddingService.similarity(resume, job)
-                ))
+        return candidates(user.getId(), jobIds).stream()
+                .map(job -> JobSemanticMatchResponse.from(job, scorer.applyAsDouble(job)))
                 .sorted(Comparator
                         .comparingDouble(JobSemanticMatchResponse::similarity)
                         .reversed()
@@ -90,6 +78,11 @@ public class JobSemanticMatchService {
      */
     @Transactional
     public void refreshStaleEmbeddings(Long resumeId) {
+        refreshStaleEmbeddings(resumeId, null);
+    }
+
+    @Transactional
+    public void refreshStaleEmbeddings(Long resumeId, Collection<Long> jobIds) {
         AppUser user = currentUserService.getCurrentUser();
         Resume resume = resumeRepository.findByIdAndUserId(resumeId, user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("resume", resumeId));
@@ -100,13 +93,20 @@ public class JobSemanticMatchService {
             resumeRepository.save(resume);
         }
 
-        List<JobDescription> staleJobs = jobDescriptionRepository.findAllByUserId(user.getId()).stream()
+        List<JobDescription> staleJobs = candidates(user.getId(), jobIds).stream()
                 .filter(job -> !semanticEmbeddingService.isCurrent(job))
                 .toList();
         if (!staleJobs.isEmpty()) {
             semanticEmbeddingService.refreshJobs(staleJobs);
             jobDescriptionRepository.saveAll(staleJobs);
         }
+    }
+
+    private List<JobDescription> candidates(Long userId, Collection<Long> jobIds) {
+        if (jobIds == null) {
+            return jobDescriptionRepository.findAllByUserId(userId);
+        }
+        return jobIds.isEmpty() ? List.of() : jobDescriptionRepository.findAllByUserIdAndIdIn(userId, jobIds);
     }
 
     private void requireResumeText(Resume resume) {
