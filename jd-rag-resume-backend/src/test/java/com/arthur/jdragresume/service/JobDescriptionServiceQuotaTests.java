@@ -17,6 +17,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
@@ -131,6 +132,21 @@ class JobDescriptionServiceQuotaTests {
     }
 
     @Test
+    void missingUserAtDeleteLockStillReturnsUnauthorized() {
+        AppUserRepository users = proxy(AppUserRepository.class, (ignored, method, args) -> Optional.empty());
+        CurrentUserService current = new CurrentUserService(users) {
+            @Override
+            public Long getCurrentUserId() {
+                return user.getId();
+            }
+        };
+        JobDescriptionService deleteService = new JobDescriptionService(
+                null, current, users, null, null, MAX_PER_USER, java.time.Clock.systemDefaultZone());
+
+        assertEquals("UNAUTHORIZED", assertThrows(BusinessException.class, () -> deleteService.delete(4L)).getCode());
+    }
+
+    @Test
     void rejectsDeleteWhileAnAnalysisUsingTheJobIsStillPending() {
         JobDescription job = new JobDescription();
         job.setUser(user);
@@ -139,6 +155,8 @@ class JobDescriptionServiceQuotaTests {
         job.setDescription("description");
         ReflectionTestUtils.setField(job, "id", 4L);
 
+        // Simulate a pending submission committed just before the user lock becomes available.
+        AtomicBoolean pending = new AtomicBoolean();
         AtomicInteger deletes = new AtomicInteger();
         JobDescriptionRepository jobDescriptionRepository =
                 proxy(JobDescriptionRepository.class, (ignored, method, args) ->
@@ -153,20 +171,30 @@ class JobDescriptionServiceQuotaTests {
                         });
         AppUserRepository appUserRepository = proxy(AppUserRepository.class, (ignored, method, args) ->
                 switch (method.getName()) {
-                    case "findByIdForUpdate" -> Optional.of(user);
+                    case "findByIdForUpdate" -> {
+                        assertEquals(user.getId(), args[0]);
+                        pending.set(true);
+                        yield Optional.of(user);
+                    }
+                    case "findById" -> throw new AssertionError("A read before the lock pins a stale MySQL snapshot");
                     case "toString" -> "AppUserRepositoryTestDouble";
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
         AnalysisHistoryRepository analysisHistoryRepository =
                 proxy(AnalysisHistoryRepository.class, (ignored, method, args) ->
                         switch (method.getName()) {
-                            case "existsByJobDescription_IdAndStatus" -> true;
+                            case "existsByJobDescription_IdAndStatus" -> pending.get();
                             case "toString" -> "AnalysisHistoryRepositoryTestDouble";
                             default -> throw new UnsupportedOperationException(method.getName());
                         });
         JobDescriptionService deleteService = new JobDescriptionService(
                 jobDescriptionRepository,
-                currentUser(user),
+                new CurrentUserService(appUserRepository) {
+                    @Override
+                    public Long getCurrentUserId() {
+                        return user.getId();
+                    }
+                },
                 appUserRepository,
                 SemanticEmbeddingTestSupport.service(),
                 analysisHistoryRepository,

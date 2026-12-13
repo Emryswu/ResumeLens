@@ -416,6 +416,11 @@ class JobDescriptionServiceCaptureTests {
                 }
         )) {
             @Override
+            public Long getCurrentUserId() {
+                return user.getId();
+            }
+
+            @Override
             public AppUser getCurrentUser() {
                 return user;
             }

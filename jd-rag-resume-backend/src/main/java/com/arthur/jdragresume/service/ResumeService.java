@@ -422,7 +422,7 @@ public class ResumeService {
     }
 
     private AppUser lockCurrentUser() {
-        return UserOwnedServiceSupport.lockUser(appUserRepository, currentUserService.getCurrentUser().getId());
+        return UserOwnedServiceSupport.lockUser(appUserRepository, currentUserService.getCurrentUserId());
     }
 
     private void enforceResumeCount(AppUser user) {

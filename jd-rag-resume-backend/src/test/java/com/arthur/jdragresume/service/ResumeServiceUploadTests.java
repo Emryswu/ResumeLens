@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -95,6 +96,8 @@ class ResumeServiceUploadTests {
         resume.setRawText("Java");
         ReflectionTestUtils.setField(resume, "id", 5L);
 
+        // Simulate a pending submission committed just before the user lock becomes available.
+        AtomicBoolean pending = new AtomicBoolean();
         AtomicInteger deletes = new AtomicInteger();
         ResumeRepository resumeRepository = proxy(ResumeRepository.class, (ignored, method, args) ->
                 switch (method.getName()) {
@@ -108,14 +111,19 @@ class ResumeServiceUploadTests {
                 });
         AppUserRepository appUserRepository = proxy(AppUserRepository.class, (ignored, method, args) ->
                 switch (method.getName()) {
-                    case "findByIdForUpdate" -> Optional.of(user);
+                    case "findByIdForUpdate" -> {
+                        assertEquals(user.getId(), args[0]);
+                        pending.set(true);
+                        yield Optional.of(user);
+                    }
+                    case "findById" -> throw new AssertionError("A read before the lock pins a stale MySQL snapshot");
                     case "toString" -> "AppUserRepositoryTestDouble";
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
         AnalysisHistoryRepository analysisHistoryRepository =
                 proxy(AnalysisHistoryRepository.class, (ignored, method, args) ->
                         switch (method.getName()) {
-                            case "existsByResume_IdAndStatus" -> true;
+                            case "existsByResume_IdAndStatus" -> pending.get();
                             case "toString" -> "AnalysisHistoryRepositoryTestDouble";
                             default -> throw new UnsupportedOperationException(method.getName());
                         });
@@ -124,7 +132,12 @@ class ResumeServiceUploadTests {
                 proxy(ResumeChunkRepository.class, (ignored, method, args) -> {
                     throw new UnsupportedOperationException(method.getName());
                 }),
-                currentUser(user),
+                new CurrentUserService(appUserRepository) {
+                    @Override
+                    public Long getCurrentUserId() {
+                        return user.getId();
+                    }
+                },
                 appUserRepository,
                 new ResumeTextExtractor(new ResumeTextQualityValidator()),
                 tempDir.toString(),
