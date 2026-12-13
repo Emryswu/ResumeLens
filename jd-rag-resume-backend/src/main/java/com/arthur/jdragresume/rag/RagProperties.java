@@ -52,6 +52,12 @@ public class RagProperties {
     /** 0 leaves ONNX Runtime's default intra-op thread setting untouched. */
     private int onnxIntraOpThreads = 0;
 
+    /** Shared vector identity. Query prefixes affect JD embeddings, not resume chunks. */
+    public String embeddingIdentity() {
+        return String.join("\n", embeddingModelId, embeddingModelSha256, embeddingTokenizerSha256,
+                modelOutputName, poolingMode, String.valueOf(maxLength), String.valueOf(embeddingDimensions));
+    }
+
     public int getChunkSize() {
         return chunkSize;
     }

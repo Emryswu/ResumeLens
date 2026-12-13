@@ -46,7 +46,6 @@ import java.util.Set;
 
 @Service
 public class LuceneVectorIndex implements ResumeVectorStore, AutoCloseable {
-    private static final String VECTOR = "embedding";
     private static final String RESUME_ID = "resumeId";
     private static final String SOURCE_HASH = "sourceHash";
     private static final String CHUNK_INDEX = "chunkIndex";
@@ -248,7 +247,8 @@ public class LuceneVectorIndex implements ResumeVectorStore, AutoCloseable {
         try {
             TermQuery filter = new TermQuery(new Term(RESUME_ID, resumeId.toString()));
             for (float[] query : queries) {
-                ScoreDoc[] hits = searcher.search(new KnnFloatVectorQuery(VECTOR, query, limit, filter), limit).scoreDocs;
+                KnnFloatVectorQuery knn = new KnnFloatVectorQuery(vectorField(query), query, limit, filter);
+                ScoreDoc[] hits = searcher.search(knn, limit).scoreDocs;
                 for (ScoreDoc hit : hits) {
                     int chunkIndex = searcher.storedFields().document(hit.doc).getField(CHUNK_INDEX).numericValue().intValue();
                     bestScores.merge(chunkIndex, hit.score, Math::max);
@@ -263,6 +263,12 @@ public class LuceneVectorIndex implements ResumeVectorStore, AutoCloseable {
         return result.stream().limit(limit).toList();
     }
 
+    // Lucene fixes the dimension of a field across the entire index. Old and rebuilt
+    // resumes must coexist while a new model is rolled out one resume at a time.
+    private static String vectorField(float[] vector) {
+        return "embedding_" + vector.length;
+    }
+
     private List<Document> buildDocuments(Long resumeId, List<ResumeChunk> chunks) throws IOException {
         List<Document> documents = new ArrayList<>(chunks.size());
         for (ResumeChunk chunk : chunks) {
@@ -271,7 +277,7 @@ public class LuceneVectorIndex implements ResumeVectorStore, AutoCloseable {
             document.add(new StringField(RESUME_ID, resumeId.toString(), Field.Store.NO));
             document.add(new StringField(SOURCE_HASH, chunk.getSourceHash(), Field.Store.NO));
             document.add(new StoredField(CHUNK_INDEX, chunk.getChunkIndex()));
-            document.add(new KnnFloatVectorField(VECTOR, vector, VectorSimilarityFunction.COSINE));
+            document.add(new KnnFloatVectorField(vectorField(vector), vector, VectorSimilarityFunction.COSINE));
             documents.add(document);
         }
         return documents;

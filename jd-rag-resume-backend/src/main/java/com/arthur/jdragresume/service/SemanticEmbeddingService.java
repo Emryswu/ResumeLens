@@ -34,16 +34,7 @@ public class SemanticEmbeddingService {
     public SemanticEmbeddingService(EmbeddingModel embeddingModel, RagProperties properties) {
         this.embeddingModel = embeddingModel;
         this.properties = properties;
-        this.modelKey = Sha256.hex(String.join("\n",
-                properties.getEmbeddingModelId(),
-                properties.getEmbeddingModelSha256(),
-                properties.getEmbeddingTokenizerSha256(),
-                properties.getModelOutputName(),
-                properties.getPoolingMode(),
-                String.valueOf(properties.getMaxLength()),
-                String.valueOf(properties.getEmbeddingDimensions()),
-                properties.getQueryPrefix()
-        ));
+        this.modelKey = Sha256.hex(properties.embeddingIdentity() + "\n" + properties.getQueryPrefix());
     }
 
     public void refresh(Resume resume) {
