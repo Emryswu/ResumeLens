@@ -30,7 +30,7 @@ export function jobFormFrom(data: Job): JobFormState {
     title: data.title || "",
     companyName: data.companyName || "",
     location: data.location || "",
-    employmentType: data.employmentType || "全职",
+    employmentType: data.employmentType ?? "",
     description: data.description || "",
     requirements: data.requirements || "",
   };

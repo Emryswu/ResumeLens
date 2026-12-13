@@ -3,6 +3,9 @@ Self-hosted Chinese serif fonts (Noto Serif SC / Source Han Serif CN).
 Files (current):
 - NotoSerifSC-Regular.woff2 (font-weight: 400)
 - NotoSerifSC-Bold.woff2 (font-weight: 700)
+- ResumeSerifMark.woff2 (font-weight: 700): the brand mark's single R (U+0052), derived from the bold file above under the same SIL OFL 1.1 (see OFL.txt). To regenerate here with fontTools and Brotli:
+
+  `python -m fontTools.subset NotoSerifSC-Bold.woff2 --text=R --flavor=woff2 --name-IDs="*" --output-file=ResumeSerifMark.woff2`
 
 Source: Pre-optimized Chinese-simplified subsets from @fontsource/noto-serif-sc (derived from the official Adobe Source Han Serif / Google Noto Serif SC family under SIL Open Font License 1.1). See OFL.txt for full license.
 
@@ -14,4 +17,4 @@ No full original large CJK fonts are kept in the repo.
 
 @font-face uses exact matching static weights and unicode-range for efficiency.
 
-Verification: After `npm run build`, both /fonts/NotoSerifSC-*.woff2 must return HTTP 200 with no 404 in browser console. Combined size ~2.93 MB (significantly reduced from original ~15.3 MB full files; further reduction to <1 MB total would require per-project glyph extraction of only used title chars and custom subsetting, which risks incomplete coverage for all UI strings and was not performed here due to tooling constraints in the environment).
+Verification: On a narrow sign-in screen the brand mark should load only ResumeSerifMark.woff2 (under 2 KB), not either of the larger Chinese fonts.

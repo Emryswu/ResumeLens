@@ -273,7 +273,10 @@ export default function Home() {
       if (defaults.jobId !== undefined) chooseJob(defaults.jobId);
       if (analysis) {
         const refreshed = historyPage.content.find((item) => item.id === analysis.id);
-        if (refreshed) setAnalysis(refreshed);
+        // List rows omit the frozen JD. Only update the detail that was open when this refresh began.
+        if (refreshed) {
+          setAnalysis((current) => current === analysis ? { ...refreshed, jobSnapshot: analysis.jobSnapshot } : current);
+        }
       }
     } catch (reason) {
       if (!isAuthSessionCurrent(sessionId)) return;
