@@ -1,7 +1,7 @@
 import { agentChatReducer, initialAgentChatState, nextRequest, readAgentStream } from "./agent-stream.ts";
 import type { AgentChatState, AgentEvent, ReasoningEffort } from "./agent-stream.ts";
 import { CONVERSATIONS } from "./conversation-client.ts";
-import type { ConversationDetail, ConversationHeader } from "./conversation-client.ts";
+import type { ConversationDetail, ConversationHeader, ConversationPoll } from "./conversation-client.ts";
 import type { CollectorMode } from "./collector-mode";
 
 type Input = ReturnType<typeof nextRequest>;
@@ -34,6 +34,7 @@ export class ConversationSession {
   private snapshot = emptyConversationSnapshot;
   private listeners = new Set<() => void>();
   private generation = 0;
+  private refreshVersion = 0;
   private sessionId = -1;
   private timer?: ReturnType<typeof setTimeout>;
   private controller?: AbortController;
@@ -165,14 +166,18 @@ export class ConversationSession {
   }
 
   refresh = async () => {
-    const id = this.snapshot.detail?.conversation.id;
+    const cached = this.snapshot.detail;
+    if (!cached || this.posting) return;
+    const { id, eventSequence } = cached.conversation;
     const generation = this.generation;
-    if (id == null || this.posting) return;
+    const version = ++this.refreshVersion;
     try {
-      const after = this.snapshot.detail?.conversation.eventSequence ?? 0;
-      const detail = await this.io.request<ConversationDetail>(`${CONVERSATIONS}/${id}?after=${after}`);
-      if (this.owns(generation) && !this.posting) this.hydrate(detail);
-    } catch (error) { this.failed(generation, error); }
+      const poll = await this.io.request<ConversationPoll>(`${CONVERSATIONS}/${id}?after=${eventSequence}&ifChanged=true`);
+      if (!this.owns(generation) || version !== this.refreshVersion) return;
+      this.hydrate({ ...poll, turns: poll.turns ?? cached.turns });
+    } catch (error) {
+      if (version === this.refreshVersion) this.failed(generation, error);
+    }
   };
 
   private poll() {
@@ -199,6 +204,7 @@ export class ConversationSession {
     const controller = new AbortController();
     this.controller = controller;
     this.posting = true;
+    this.refreshVersion++; // Invalidate in-flight polls, including errors arriving during the stream.
     clearTimeout(this.timer);
     this.update({ error: "", chat: { ...this.snapshot.chat, busy: true }, autoStartTaskId: null });
     let liveAutoStart: string | null = null;

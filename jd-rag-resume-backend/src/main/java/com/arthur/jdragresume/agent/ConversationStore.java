@@ -94,6 +94,21 @@ public class ConversationStore {
         return locked(userId, id, row -> row);
     }
 
+    /** Opt-in polls reuse the client's projected turns, never its header (lease and settings can change independently). */
+    public Detail poll(long userId, long id, long after) {
+        List<Header> rows = jdbc.query("""
+                SELECT id,title,state,current_turn,active_run,run_expires_at,event_sequence,created_at,updated_at,full_access
+                FROM agent_conversation WHERE id=? AND user_id=?
+                """, (rs, n) -> header(rs), id, userId);
+        if (rows.isEmpty()) throw new ResourceNotFoundException("conversation", id);
+        Header row = rows.getFirst();
+        if (row.eventSequence() == after && !expired(row)) {
+            return new Detail(row, JSON.nullNode(), List.of());
+        }
+        // Re-read under the normal lock before lease recovery or projecting a changed history.
+        return detail(userId, id, after);
+    }
+
     public Detail detail(long userId, long id, long after) {
         return locked(userId, id, row -> {
             var events = events(id);
@@ -119,13 +134,17 @@ public class ConversationStore {
         });
     }
 
+    private boolean expired(Header row) {
+        return row.activeRun() != null && row.runExpiresAt() <= clock.millis();
+    }
+
     <T> T locked(long userId, long id, Function<Header, T> action) {
         return transactions.execute(status -> {
             List<Header> rows = jdbc.query("SELECT * FROM agent_conversation WHERE id=? AND user_id=? FOR UPDATE",
                     (rs, n) -> header(rs), id, userId);
             if (rows.isEmpty()) throw new ResourceNotFoundException("conversation", id);
             Header row = rows.getFirst();
-            if (row.activeRun() != null && row.runExpiresAt() <= clock.millis()) {
+            if (expired(row)) {
                 interrupt(row, "AGENT_INTERRUPTED", "服务执行已中断，可以继续提问");
                 row = jdbc.queryForObject("SELECT * FROM agent_conversation WHERE id=?", (rs, n) -> header(rs), id);
             }

@@ -117,6 +117,25 @@ class AgentControllerTests extends ConversationStoreTests {
                 .andExpect(jsonPath("code").value("AGENT_APPROVAL_MISMATCH"));
     }
 
+    @Test void conditionalPollKeepsHeaderChangesAndRecoversAnExpiredLeaseAtTheSameCursor() throws Exception {
+        long id = store.create(1).conversation().id();
+        var policy = new TranscriptPolicy(properties);
+        var run = store.accept(1, id, "你好", null, null, 90000, messages -> policy.normalize(messages, null));
+        String path = "/api/agent/conversations/" + id + "?after=" + run.acceptedEvent().sequence();
+        store.setFullAccess(1, id, true);
+
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("data.turns[0].question").value("你好"));
+        mvc.perform(get(path + "&ifChanged=true")).andExpect(status().isOk())
+                .andExpect(jsonPath("data.conversation.fullAccess").value(true))
+                .andExpect(jsonPath("data.turns").doesNotExist()).andExpect(jsonPath("data.events").isEmpty());
+
+        jdbc.update("UPDATE agent_conversation SET run_expires_at=0 WHERE id=?", id);
+        mvc.perform(get(path + "&ifChanged=true")).andExpect(status().isOk())
+                .andExpect(jsonPath("data.conversation.state").value("FAILED"))
+                .andExpect(jsonPath("data.turns[0].question").value("你好"))
+                .andExpect(jsonPath("data.events[0].type").value("error"));
+    }
+
     @Test void fullAccessIsSwitchedPerConversationByItsOwner() throws Exception {
         long id = store.create(1).conversation().id();
         long bob = store.create(2).conversation().id();
@@ -134,6 +153,7 @@ class AgentControllerTests extends ConversationStoreTests {
     @Test void aliceCannotReadDeleteOrWriteBobsConversation() throws Exception {
         long bob = store.create(2).conversation().id();
         mvc.perform(get("/api/agent/conversations/"+bob)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/agent/conversations/"+bob+"?after=0&ifChanged=true")).andExpect(status().isNotFound());
         mvc.perform(delete("/api/agent/conversations/"+bob)).andExpect(status().isNotFound());
         for (String input : List.of("\"question\":\"hi\"", "\"approval\":{\"toolCallId\":\"x\",\"approved\":true}",
                 "\"browserResult\":{\"toolCallId\":\"x\",\"taskId\":\"t\",\"outcome\":\"cancelled\"}")) {

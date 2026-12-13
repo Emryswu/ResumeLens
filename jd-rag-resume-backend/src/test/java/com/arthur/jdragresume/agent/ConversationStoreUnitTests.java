@@ -272,6 +272,59 @@ class ConversationStoreUnitTests {
     }
 
     @Test
+    void unchangedPollReturnsCurrentHeaderWithoutLockingOrReadingEvents() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ConversationStore store = new ConversationStore(jdbc, NOOP_TX);
+        var active = header("run-1", System.currentTimeMillis() + 60_000);
+        when(jdbc.query(contains("FROM agent_conversation WHERE id=? AND user_id=?"),
+                anyRowMapper(), eq(10L), eq(1L))).thenReturn(List.of(active));
+
+        var poll = store.poll(1L, 10L, active.eventSequence());
+
+        assertEquals(active, poll.conversation());
+        assertTrue(poll.turns().isNull());
+        assertTrue(poll.events().isEmpty());
+        verify(jdbc, never()).query(contains("FOR UPDATE"), anyRowMapper(), eq(10L), eq(1L));
+        verify(jdbc, never()).query(contains("agent_conversation_event"), anyRowMapper(), eq(10L));
+    }
+
+    @Test
+    void expiredPollRechecksTheLeaseUnderLockEvenWhenTheCursorMatches() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ConversationStore store = new ConversationStore(jdbc, NOOP_TX);
+        var expired = header("run-1", 0L);
+        var renewed = header("run-1", System.currentTimeMillis() + 60_000);
+        when(jdbc.query(contains("FROM agent_conversation WHERE id=? AND user_id=?"),
+                anyRowMapper(), eq(10L), eq(1L))).thenReturn(List.of(expired));
+        when(jdbc.query(contains("FOR UPDATE"), anyRowMapper(), eq(10L), eq(1L))).thenReturn(List.of(renewed));
+
+        var result = store.poll(1L, 10L, expired.eventSequence());
+
+        assertEquals(renewed, result.conversation());
+        assertTrue(result.turns().isArray());
+    }
+
+    @Test
+    void changedPollAndLegacyDetailStillProjectTheFullConversation() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ConversationStore store = new ConversationStore(jdbc, NOOP_TX);
+        var row = header(null, null);
+        when(jdbc.query(contains("FROM agent_conversation WHERE id=? AND user_id=?"),
+                anyRowMapper(), eq(10L), eq(1L))).thenReturn(List.of(row));
+        var ask = new ConversationStore.Event(1L, "turn", "run", "ask",
+                ConversationStore.read("{\"question\":\"hello\"}"), row.createdAt());
+        when(jdbc.query(contains("FROM agent_conversation_event WHERE conversation_id=? ORDER BY sequence"),
+                anyRowMapper(), eq(10L))).thenReturn(List.of(ask));
+
+        var changed = store.poll(1L, 10L, 0L);
+        var legacy = store.detail(1L, 10L, 1L);
+        assertEquals("hello", changed.turns().get(0).path("question").asText());
+        assertEquals(legacy.turns(), changed.turns());
+        assertEquals(List.of(ask), changed.events());
+        assertTrue(legacy.events().isEmpty());
+    }
+
+    @Test
     void eventsAfterAndLatestEventPushFilteringDownToSqlWhileHeaderAvoidsEventQueries() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         ConversationStore store = new ConversationStore(jdbc, NOOP_TX);
