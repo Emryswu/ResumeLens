@@ -382,6 +382,7 @@
     }
 
     async function finish(state, finishReason) {
+      checkCancelled(state);
       state.status = "completed";
       state.finishReason = finishReason;
       await save(state);
