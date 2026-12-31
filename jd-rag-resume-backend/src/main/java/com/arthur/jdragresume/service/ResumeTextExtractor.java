@@ -2,6 +2,9 @@ package com.arthur.jdragresume.service;
 
 import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.common.LogSafe;
+import com.arthur.jdragresume.sidecar.PythonSidecarClient;
+import com.arthur.jdragresume.sidecar.PythonSidecarDtos.PdfLayoutResponse;
+import com.arthur.jdragresume.sidecar.PythonSidecarProperties;
 import org.apache.tika.exception.TikaException;
 import org.apache.tika.exception.WriteLimitReachedException;
 import org.apache.tika.extractor.EmbeddedDocumentExtractor;
@@ -12,6 +15,7 @@ import org.apache.tika.parser.ParseContext;
 import org.apache.tika.sax.BodyContentHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import org.xml.sax.ContentHandler;
@@ -23,6 +27,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -48,12 +53,28 @@ public class ResumeTextExtractor {
     };
 
     private static final Logger log = LoggerFactory.getLogger(ResumeTextExtractor.class);
+    private static final byte[] PDF_MAGIC = new byte[] {'%', 'P', 'D', 'F', '-'};
 
     private final AutoDetectParser parser;
     private final ResumeTextQualityValidator qualityValidator;
+    private final PythonSidecarClient pythonSidecarClient;
+    private final PythonSidecarProperties pythonSidecarProperties;
 
     public ResumeTextExtractor(ResumeTextQualityValidator qualityValidator) {
+        this(qualityValidator, null, new PythonSidecarProperties());
+    }
+
+    @Autowired
+    public ResumeTextExtractor(
+            ResumeTextQualityValidator qualityValidator,
+            PythonSidecarClient pythonSidecarClient,
+            PythonSidecarProperties pythonSidecarProperties
+    ) {
         this.qualityValidator = qualityValidator;
+        this.pythonSidecarClient = pythonSidecarClient;
+        this.pythonSidecarProperties = pythonSidecarProperties != null
+                ? pythonSidecarProperties
+                : new PythonSidecarProperties();
         AutoDetectParser autoDetectParser = new AutoDetectParser();
         AutoDetectParserConfig config = new AutoDetectParserConfig();
         // maximumDepth limits XHTML element nesting, not embedded documents (SKIP_EMBEDDED covers those).
@@ -69,6 +90,10 @@ public class ResumeTextExtractor {
             if (PLAIN_TEXT_EXTENSIONS.contains(extension)) {
                 return qualityValidator.validate(readPlainText(file));
             }
+            Optional<String> sidecarText = tryExtractPdfWithSidecar(file, extension);
+            if (sidecarText.isPresent()) {
+                return sidecarText.get();
+            }
             return qualityValidator.validate(parseWithTika(file));
         } catch (BusinessException ex) {
             throw ex;
@@ -81,6 +106,73 @@ public class ResumeTextExtractor {
             log.warn("Failed to parse uploaded resume with extension {}: {}", extension, LogSafe.describe(ex));
             throw new BusinessException("RESUME_PARSE_FAILED", "无法读取简历文件内容，请确认文件未损坏或加密，也可以直接粘贴简历正文", ex);
         }
+    }
+
+    private Optional<String> tryExtractPdfWithSidecar(MultipartFile file, String extension) throws IOException {
+        if (pythonSidecarClient == null
+                || !pythonSidecarProperties.isEnabled()
+                || !pythonSidecarProperties.isPdfLayoutEnabled()) {
+            return Optional.empty();
+        }
+        if (!isPdfCandidate(file, extension)) {
+            return Optional.empty();
+        }
+        byte[] pdfBytes = file.getBytes();
+        if (!hasPdfMagic(pdfBytes)) {
+            return Optional.empty();
+        }
+        Optional<PdfLayoutResponse> response = pythonSidecarClient.parsePdfLayout(file.getOriginalFilename(), pdfBytes);
+        if (response.isEmpty()) {
+            return Optional.empty();
+        }
+        String reconstructed = response.get().reconstructedText();
+        if (reconstructed == null || reconstructed.isBlank()) {
+            return Optional.empty();
+        }
+        if (reconstructed.length() > MAX_RAW_TEXT_CHARS) {
+            throw tooLong();
+        }
+        try {
+            String validated = qualityValidator.validate(reconstructed);
+            log.info(
+                    "Parsed PDF resume via Python sidecar layout={} pages={} sections={}",
+                    response.get().detectedLayout(),
+                    response.get().pageCount(),
+                    response.get().detectedSections() == null ? 0 : response.get().detectedSections().size()
+            );
+            return Optional.of(validated);
+        } catch (BusinessException ex) {
+            log.warn("Python sidecar PDF output did not pass quality validator, falling back to Tika: {}", LogSafe.describe(ex));
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isPdfCandidate(MultipartFile file, String extension) {
+        if ("pdf".equals(extension)) {
+            return true;
+        }
+        String contentType = file.getContentType();
+        if (contentType != null && contentType.toLowerCase(Locale.ROOT).contains("application/pdf")) {
+            return true;
+        }
+        try (InputStream in = file.getInputStream()) {
+            byte[] header = in.readNBytes(PDF_MAGIC.length);
+            return hasPdfMagic(header);
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean hasPdfMagic(byte[] bytes) {
+        if (bytes == null || bytes.length < PDF_MAGIC.length) {
+            return false;
+        }
+        for (int i = 0; i < PDF_MAGIC.length; i++) {
+            if (bytes[i] != PDF_MAGIC[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String readPlainText(MultipartFile file) throws IOException {
