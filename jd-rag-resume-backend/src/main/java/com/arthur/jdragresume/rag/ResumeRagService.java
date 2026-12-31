@@ -7,8 +7,16 @@ import com.arthur.jdragresume.entity.Resume;
 import com.arthur.jdragresume.entity.ResumeChunk;
 import com.arthur.jdragresume.exception.BusinessException;
 import com.arthur.jdragresume.repository.ResumeChunkRepository;
+import com.arthur.jdragresume.sidecar.PythonSidecarClient;
+import com.arthur.jdragresume.sidecar.PythonSidecarDtos.SidecarJdInput;
+import com.arthur.jdragresume.sidecar.PythonSidecarDtos.SidecarRerankRequest;
+import com.arthur.jdragresume.sidecar.PythonSidecarDtos.SidecarRerankResponse;
+import com.arthur.jdragresume.sidecar.PythonSidecarDtos.SidecarRerankedChunk;
+import com.arthur.jdragresume.sidecar.PythonSidecarDtos.SidecarResumeChunk;
+import com.arthur.jdragresume.sidecar.PythonSidecarProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -35,6 +43,8 @@ public class ResumeRagService {
     private final ObjectMapper objectMapper;
     private final ResumeIndexStore resumeIndexStore;
     private final ResumeVectorStore vectorIndex;
+    private final PythonSidecarClient pythonSidecarClient;
+    private final PythonSidecarProperties pythonSidecarProperties;
     private final Object[] indexLocks = createIndexLocks(64);
 
     public ResumeRagService(
@@ -46,6 +56,31 @@ public class ResumeRagService {
             ResumeIndexStore resumeIndexStore,
             ResumeVectorStore vectorIndex
     ) {
+        this(
+                embeddingModel,
+                resumeChunkRepository,
+                textChunker,
+                properties,
+                objectMapper,
+                resumeIndexStore,
+                vectorIndex,
+                null,
+                new PythonSidecarProperties()
+        );
+    }
+
+    @Autowired
+    public ResumeRagService(
+            EmbeddingModel embeddingModel,
+            ResumeChunkRepository resumeChunkRepository,
+            TextChunker textChunker,
+            RagProperties properties,
+            ObjectMapper objectMapper,
+            ResumeIndexStore resumeIndexStore,
+            ResumeVectorStore vectorIndex,
+            PythonSidecarClient pythonSidecarClient,
+            PythonSidecarProperties pythonSidecarProperties
+    ) {
         this.embeddingModel = embeddingModel;
         this.resumeChunkRepository = resumeChunkRepository;
         this.textChunker = textChunker;
@@ -53,6 +88,10 @@ public class ResumeRagService {
         this.objectMapper = objectMapper;
         this.resumeIndexStore = resumeIndexStore;
         this.vectorIndex = vectorIndex;
+        this.pythonSidecarClient = pythonSidecarClient;
+        this.pythonSidecarProperties = pythonSidecarProperties != null
+                ? pythonSidecarProperties
+                : new PythonSidecarProperties();
     }
 
     public List<RetrievedChunk> retrieve(AppUser user, Resume resume, JobDescription jobDescription) {
@@ -99,12 +138,13 @@ public class ResumeRagService {
 
             double minSimilarity = Math.max(0.0, Math.min(1.0, properties.getMinSimilarity()));
             int topK = Math.max(1, properties.getTopK());
+            List<ScoredChunk> ordered = maybeRerankWithPythonSidecar(jobDescription, scored, minSimilarity, topK);
             List<RetrievedChunk> result = new ArrayList<>();
             int keptCount = 0;
 
-            for (ScoredChunk item : scored) {
-                // Lexical boosts may reorder semantically relevant chunks, but must never
-                // promote an unrelated chunk across the semantic evidence threshold.
+            for (ScoredChunk item : ordered) {
+                // Lexical boosts and Python cross-interaction rerank may reorder semantically relevant chunks,
+                // but must never promote an unrelated chunk across the semantic evidence threshold.
                 boolean passThreshold = item.rawSimilarity() >= minSimilarity;
                 boolean kept = passThreshold && keptCount < topK;
                 String status;
@@ -440,6 +480,93 @@ public class ResumeRagService {
             return 0.0;
         }
         return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
+    }
+
+    private List<ScoredChunk> maybeRerankWithPythonSidecar(
+            JobDescription jobDescription,
+            List<ScoredChunk> scored,
+            double minSimilarity,
+            int topK
+    ) {
+        if (pythonSidecarClient == null
+                || !pythonSidecarProperties.isEnabled()
+                || !pythonSidecarProperties.isRerankEnabled()
+                || scored.isEmpty()) {
+            return scored;
+        }
+        // Only invoke sidecar rerank when at least one chunk already passes Java's raw semantic gate.
+        boolean hasPassingChunk = scored.stream().anyMatch(item -> item.rawSimilarity() >= minSimilarity);
+        if (!hasPassingChunk) {
+            return scored;
+        }
+
+        Map<String, ScoredChunk> byChunkId = new LinkedHashMap<>();
+        List<SidecarResumeChunk> payloadChunks = new ArrayList<>(scored.size());
+        for (ScoredChunk item : scored) {
+            String chunkId = "chunk-" + item.chunkIndex();
+            byChunkId.put(chunkId, item);
+            payloadChunks.add(new SidecarResumeChunk(
+                    chunkId,
+                    item.section(),
+                    item.content(),
+                    Math.max(0.0, Math.min(1.0, item.rawSimilarity()))
+            ));
+        }
+        SidecarJdInput jdInput = new SidecarJdInput(
+                nullToEmpty(jobDescription.getTitle()),
+                nullToEmpty(jobDescription.getDescription()),
+                nullToEmpty(jobDescription.getRequirements())
+        );
+        SidecarRerankRequest request = new SidecarRerankRequest(
+                jdInput,
+                payloadChunks,
+                minSimilarity,
+                topK,
+                properties.isHybridEnabled(),
+                properties.getKeywordBoost(),
+                properties.getMaxKeywordBoosts()
+        );
+        var maybeResponse = pythonSidecarClient.rerankChunks(request);
+        if (maybeResponse.isEmpty()) {
+            return scored;
+        }
+        SidecarRerankResponse response = maybeResponse.get();
+        if (response.chunks() == null || response.chunks().isEmpty()) {
+            return scored;
+        }
+
+        List<ScoredChunk> reordered = new ArrayList<>(scored.size());
+        Set<String> seen = new LinkedHashSet<>();
+        for (SidecarRerankedChunk returned : response.chunks()) {
+            if (returned == null || returned.chunkId() == null) {
+                continue;
+            }
+            ScoredChunk original = byChunkId.get(returned.chunkId());
+            if (original == null || !seen.add(returned.chunkId())) {
+                continue;
+            }
+            // Keep Java's original rawSimilarity strictly unchanged so the 0.72 gate is enforced by Java itself.
+            double sidecarScore = returned.rerankScore() > 0.0
+                    ? Math.max(0.0, Math.min(0.999, returned.rerankScore()))
+                    : original.boostedSimilarity();
+            List<String> keywords = (returned.matchedKeywords() != null && !returned.matchedKeywords().isEmpty())
+                    ? returned.matchedKeywords()
+                    : original.boostHits();
+            reordered.add(new ScoredChunk(
+                    original.chunkIndex(),
+                    original.content(),
+                    original.rawSimilarity(),
+                    sidecarScore,
+                    original.section(),
+                    keywords
+            ));
+        }
+        for (Map.Entry<String, ScoredChunk> entry : byChunkId.entrySet()) {
+            if (seen.add(entry.getKey())) {
+                reordered.add(entry.getValue());
+            }
+        }
+        return reordered;
     }
 
     private record ScoredChunk(
